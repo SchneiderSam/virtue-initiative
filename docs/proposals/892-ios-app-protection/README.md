@@ -94,6 +94,13 @@ Mac with Xcode 27. The simulator is not enough.
 | 7   | Does a still screen deliver no frames, and can that be told apart from a dead stream?       | Yes, otherwise reading would lock the app                           |
 | 8   | Are the names of chosen apps hidden from Virtue?                                            | Known. The draft assumes they are                                   |
 | 9   | Does a chosen category also lock an app from it that is installed later?                    | Known. The draft assumes it does                                    |
+| 10  | Can a code unlock end on the minute, also after less than 15 minutes?                       | Yes, or the shortest code unlock becomes 15 minutes                 |
+
+For 10, iOS refuses a monitoring schedule
+[shorter than 15 minutes](https://developer.apple.com/documentation/deviceactivity/deviceactivitycenter/monitoringerror/intervaltooshort).
+A longer schedule with a
+[warning time](https://developer.apple.com/documentation/deviceactivity/deviceactivityschedule/warningtime)
+should wake the extension earlier: 15 minutes with a warning 10 minutes before the end locks after 5.
 
 If 1 or 2 fails, drop the lock and propose screen recording alone.
 

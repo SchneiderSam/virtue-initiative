@@ -988,6 +988,39 @@
         background: rgba(156, 107, 46, 0.14);
         color: #7a5120;
       }
+      /* Wheel picker */
+      .wheelbox {
+        position: relative;
+        margin-top: 12px;
+      }
+      .wheelbox::before {
+        content: '';
+        position: absolute;
+        inset: 88px 0 auto;
+        height: 44px;
+        border-radius: 14px;
+        background: var(--subtle);
+      }
+      .wheel {
+        position: relative;
+        height: 220px;
+        padding: 88px 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scroll-snap-type: y mandatory;
+        scrollbar-width: none;
+        border-radius: 14px;
+        -webkit-mask: linear-gradient(transparent, #000 40% 60%, transparent);
+        mask: linear-gradient(transparent, #000 40% 60%, transparent);
+      }
+      .wheel div {
+        height: 44px;
+        scroll-snap-align: center;
+        font-size: 22px;
+        line-height: 44px;
+        text-align: center;
+        cursor: pointer;
+      }
       /* The partner's iPhone: the web app in Safari, and Mail. The wide layout hides the phone parts. */
       #partner:not(.phone) > :not(.web),
       #partner:not(.phone) .webmenu {
@@ -1234,8 +1267,19 @@
       };
       const GAPS = ['code-gap', 'crashed', 'off'];
       const LEASE = 15;
+      const MAX_MINUTES = 60;
+      const ROW = 44;
       const COLLECT = 5;
-      const VIRTUE = ['menu', 'apps', 'settings', 'confirm', 'unlock', 'picker', 'code'];
+      const VIRTUE = [
+        'menu',
+        'apps',
+        'duration',
+        'settings',
+        'confirm',
+        'unlock',
+        'picker',
+        'code',
+      ];
       const DAY_END = 1439;
       const RULES = {
         'AP-01': 'Protection is off until the person turns it on.',
@@ -1258,6 +1302,7 @@
         settings: ['AP-01', 'AP-02', 'AP-03', 'AP-08'],
         confirm: ['AP-08'],
         apps: ['AP-02', 'AP-08'],
+        duration: ['AP-07', 'AP-08'],
         menu: ['AP-01'],
         shield: ['AP-04'],
         unlock: ['AP-03', 'AP-05', 'AP-07'],
@@ -1327,6 +1372,7 @@
         categories: new Set(),
         level: 'strict',
         minutes: 15,
+        duration: 15,
         limit: 2,
         used: 0,
         backup: false,
@@ -1364,6 +1410,7 @@
         picker: 'unlock',
         menu: 'unlock',
         apps: 'settings',
+        duration: 'settings',
         confirm: 'settings',
       };
       const PARTNER_RULES = {
@@ -1511,6 +1558,21 @@
           S.message = '';
           S.screen = 'apps';
         },
+        duration: () => ((S.duration = S.minutes), (S.screen = 'duration')),
+        turn: (value) => {
+          $('wheel').scrollTo({ top: (value - 1) * ROW, behavior: 'smooth' });
+          return false;
+        },
+        saveDuration: () => {
+          const value = S.duration;
+          S.screen = 'settings';
+          if (value === S.minutes) return;
+          change(
+            `Code unlocks were changed from ${count(S.minutes, 'minute')} to ${count(value, 'minute')}.`,
+            value > S.minutes,
+            () => (S.minutes = value),
+          );
+        },
         expand: (category) => {
           if (!S.expanded.delete(category)) S.expanded.add(category);
         },
@@ -1561,7 +1623,7 @@
           S.used += 1;
           setMode('code-gap', S.now + S.minutes);
           log(
-            `Protected apps were opened with a code for ${S.minutes} minutes, without monitoring.`,
+            `Protected apps were opened with a code for ${count(S.minutes, 'minute')}, without monitoring.`,
             'Gap',
           );
           S.screen = 'unlock';
@@ -1631,12 +1693,6 @@
         app: (value, on) => S.draft.apps[on ? 'add' : 'delete'](value),
         category: (value, on) => S.draft.categories[on ? 'add' : 'delete'](value),
         power: () => DO.power(),
-        minutes: (value) =>
-          change(
-            `Code unlocks were changed from ${S.minutes} to ${value} minutes.`,
-            Number(value) > S.minutes,
-            () => (S.minutes = Number(value)),
-          ),
         limit: (value) =>
           change(
             `The daily limit for code unlocks was changed from ${S.limit} to ${value}.`,
@@ -1733,7 +1789,7 @@
         const offerCode = canRecord && S.mode !== 'code-gap' && codeAllowed();
         const codeText =
           left > 0
-            ? `A code opens your apps for ${S.minutes} minutes. Your partners will see this. You have ${left} left today.`
+            ? `A code opens your apps for ${count(S.minutes, 'minute')}. Your partners will see this. You have ${left} left today.`
             : 'You have used all your codes for today.';
         return `<div class="scroll">
           <div class="brand">${logo(28)}Virtue Initiative${round('menu', 'menu', 'Menu', '')}</div>
@@ -1768,7 +1824,7 @@
         const code =
           S.level === 'strict'
             ? ''
-            : `<div class="head">Code</div><div class="list">${picker('minutes', 'Opens Apps For', [15, 30, 60], S.minutes, ' min')}${picker('limit', 'Codes per Day', [1, 2, 3, 4, 5], S.limit, '')}</div>`;
+            : `<div class="head">Code</div><div class="list"><button class="cell" data-do="duration"><span class="grow">Opens Apps For</span><span class="value">${S.minutes} min<span class="chev">${icon('chev', 16)}</span></span></button>${picker('limit', 'Codes per Day', [1, 2, 3, 4, 5], S.limit, '')}</div>`;
         return `<div class="nav">${round('back', 'unlock', 'Back')}<h3>App Protection</h3></div><div class="scroll">
           <div class="list"><label class="cell"><span class="grow">App Protection</span><input type="checkbox" role="switch" data-change="power" ${on ? 'checked' : ''}></label></div>
           <p class="foot">Protected apps stay locked unless Virtue is monitoring your screen.</p>
@@ -1810,6 +1866,15 @@
             ${S.message ? `<p class="hint error" role="alert">${S.message}</p>` : ''}`,
             'tall',
           ),
+        duration: () =>
+          sheet(
+            settings(),
+            `${sheetHead('Opens Apps For', 'settings', round('check', 'saveDuration', 'Done', 'done'))}
+            <div class="wheelbox"><div class="wheel" id="wheel" tabindex="0" role="spinbutton" aria-label="Minutes" aria-valuemin="1" aria-valuemax="${MAX_MINUTES}" aria-valuenow="${S.duration}">${Array.from(
+              { length: MAX_MINUTES },
+              (_, i) => `<div data-do="turn" data-arg="${i + 1}">${i + 1} min</div>`,
+            ).join('')}</div></div>`,
+          ),
         confirm: () =>
           `<div class="layer" inert>${settings()}</div><div class="veil"><div class="alert glass" role="alertdialog" aria-modal="true"><h3>${S.pending.title}</h3>
           <p>${S.pending.text.replace(/ (was|were) /g, ' will be ')} Your partners will get an email.</p>
@@ -1833,7 +1898,7 @@
             <div class="code">${S.code.slice(0, 19)}<br>${S.code.slice(20)}</div>
             <input type="text" id="typed" aria-label="Code" placeholder="Code" autocomplete="off" autocapitalize="off" spellcheck="false">
             <p class="hint">Virtue will not monitor your apps while they are open. Your partners will see this.</p>
-            <button id="submit" class="cta main" data-do="submit" disabled>Open for ${S.minutes} Minutes</button>`,
+            <button id="submit" class="cta main" data-do="submit" disabled>Open for ${count(S.minutes, 'Minute')}</button>`,
             'tall',
           ),
         app: fakeApp,
@@ -1886,6 +1951,7 @@
         $('screen').innerHTML = SCREENS[S.screen]();
         const scroller = $('screen').querySelector('.scroll');
         if (scroller) scroller.scrollTop = top;
+        if (S.screen === 'duration') $('wheel').scrollTop = (S.duration - 1) * ROW;
         // Redrawing replaces the control in use, so give the new one the keyboard focus.
         if (field)
           for (const el of $('screen').querySelectorAll(`[data-change="${field}"]`))
@@ -1895,6 +1961,7 @@
         $('hint').textContent = hint();
         const end = S.now >= DAY_END;
         $('sim').innerHTML =
+          button('Wait 1 minute', 'wait', 1, '', end) +
           button('Wait 5 minutes', 'wait', 5, '', end) +
           button('Wait 1 hour', 'wait', 60, '', end) +
           button('iOS stops the recording', 'system', '', '', !recording) +
@@ -2024,6 +2091,30 @@
         S.message = '';
         CHANGE[el.dataset.change](el.value, el.checked);
         render();
+      });
+      // Scroll events don't bubble, so listen while they travel down.
+      document.addEventListener(
+        'scroll',
+        ({ target }) => {
+          if (target.id !== 'wheel') return;
+          S.duration = Math.min(MAX_MINUTES, Math.max(1, Math.round(target.scrollTop / ROW) + 1));
+          target.setAttribute('aria-valuenow', S.duration);
+        },
+        true,
+      );
+      document.addEventListener('keydown', (event) => {
+        if (event.target.id !== 'wheel') return;
+        const next = {
+          ArrowUp: S.duration - 1,
+          ArrowDown: S.duration + 1,
+          PageUp: S.duration - 5,
+          PageDown: S.duration + 5,
+          Home: 1,
+          End: MAX_MINUTES,
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        event.target.scrollTop = (next - 1) * ROW;
       });
       document.addEventListener('input', (event) => {
         if (event.target.id === 'typed')

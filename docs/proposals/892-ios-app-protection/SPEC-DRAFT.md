@@ -80,7 +80,8 @@ available. The code MUST stop being available when the next recording starts.
 - Pasting MUST NOT be possible. Spaces MUST be ignored.
 - Before the person starts, the screen MUST say how long the apps will be open, how many code unlocks
   are left today, and that partners will see it.
-- A code unlock MUST last 15, 30 or 60 minutes, 15 by default, and MUST NOT be renewed.
+- The person MUST choose how long a code unlock lasts, from 1 to 60 minutes in steps of one minute, 15
+  by default. A code unlock MUST NOT be renewed.
 - The person MUST choose a daily limit from 1 to 5, 2 by default. It MUST reset at local midnight.
 - Starting a recording during a code unlock MUST turn it into a recorded unlock.
 
