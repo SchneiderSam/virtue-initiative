@@ -10,7 +10,7 @@ open without monitoring.
 | Read this                           | For                                                            |
 | ----------------------------------- | -------------------------------------------------------------- |
 | [Click dummy](prototype/index.html) | The behavior, clickable. Open the file in a browser.           |
-| [Draft spec](SPEC-DRAFT.md)         | The same behavior as rules, with draft IDs `AP-01` to `AP-12`. |
+| [Draft spec](SPEC-DRAFT.md)         | The same behavior as rules, with draft IDs `AP-01` to `AP-13`. |
 | This page                           | Why, what must be proven first, and in what order to build it. |
 
 The bar at the top of the click dummy switches between the person's iPhone (Me) and what their
@@ -61,6 +61,11 @@ coverage overview only. They send no email and don't count as a risk in the repo
 - The person can also keep some apps always locked. Neither a recording nor a code opens those. Two
   [named settings stores](https://developer.apple.com/documentation/managedsettings/managedsettingsstore)
   (iOS 16 and later) should keep the two choices apart.
+- The lock screen leads straight to the unlock. Its main button starts the recording, and the second one
+  uses a code when the level allows it. iOS opens Virtue for both, because Apple's lock screen has no
+  text field and only the app can show the recording picker. Apple offers
+  [a response that opens the app](https://developer.apple.com/documentation/managedsettings/shieldactionresponse/openparentalcontrolsapp)
+  from iOS 26.5.
 - One unlock opens all protected apps, because the recording covers the whole screen.
 - Use ScreenCaptureKit, not ReplayKit, so the feature needs iOS 27. Safari monitoring keeps working
   on every version it supports today.
@@ -97,19 +102,20 @@ may accept one and not the other, so this part is separate and can be left out.
 Build a throwaway app, outside this repo, that locks one app. It needs an iPhone with iOS 27 and a
 Mac with Xcode 27. The simulator is not enough.
 
-| #   | Question                                                                                    | Needed to continue                                                  |
-| --- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| 1   | Does the lock come back after Virtue crashes, is swiped away, or the phone restarts?        | Yes, every time, within the unlock's end time                       |
-| 2   | Can an extension lock again when the unlock ends, and what is the shortest time iOS allows? | Yes, in 15 minutes or less                                          |
-| 3   | What do screen lock, a call, low power mode and another recording do to the stream?         | Each outcome is known, and normal use does not stop it all the time |
-| 4   | Do `userStopped` and `systemStoppedStream` really tell the two cases apart?                 | Yes, or "With backup" must be dropped or redefined                  |
-| 5   | Can the Rust core score frames in the app while it is in the background?                    | No memory kills over a full day                                     |
-| 6   | How much battery does a day of recording use?                                               | Measured, then decided with the maintainers                         |
-| 7   | Does a still screen deliver no frames, and can that be told apart from a dead stream?       | Yes, otherwise reading would lock the app                           |
-| 8   | Are the names of chosen apps hidden from Virtue?                                            | Known. The draft assumes they are                                   |
-| 9   | Does a chosen category also lock an app from it that is installed later?                    | Known. The draft assumes it does                                    |
-| 10  | Can a code unlock end on the minute, also after less than 15 minutes?                       | Yes, or the shortest code unlock becomes 15 minutes                 |
-| 11  | Do always locked apps stay locked while the other apps are unlocked?                        | Yes, or leave always locked apps out                                |
+| #   | Question                                                                                                     | Needed to continue                                                  |
+| --- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| 1   | Does the lock come back after Virtue crashes, is swiped away, or the phone restarts?                         | Yes, every time, within the unlock's end time                       |
+| 2   | Can an extension lock again when the unlock ends, and what is the shortest time iOS allows?                  | Yes, in 15 minutes or less                                          |
+| 3   | What do screen lock, a call, low power mode and another recording do to the stream?                          | Each outcome is known, and normal use does not stop it all the time |
+| 4   | Do `userStopped` and `systemStoppedStream` really tell the two cases apart?                                  | Yes, or "With backup" must be dropped or redefined                  |
+| 5   | Can the Rust core score frames in the app while it is in the background?                                     | No memory kills over a full day                                     |
+| 6   | How much battery does a day of recording use?                                                                | Measured, then decided with the maintainers                         |
+| 7   | Does a still screen deliver no frames, and can that be told apart from a dead stream?                        | Yes, otherwise reading would lock the app                           |
+| 8   | Are the names of chosen apps hidden from Virtue?                                                             | Known. The draft assumes they are                                   |
+| 9   | Does a chosen category also lock an app from it that is installed later?                                     | Known. The draft assumes it does                                    |
+| 10  | Can a code unlock end on the minute, also after less than 15 minutes?                                        | Yes, or the shortest code unlock becomes 15 minutes                 |
+| 11  | Do always locked apps stay locked while the other apps are unlocked?                                         | Yes, or leave always locked apps out                                |
+| 12  | Can the lock screen open Virtue right on the recording picker or the code, and how does the person get back? | Yes, or both buttons open Virtue's Home                             |
 
 For 10, iOS refuses a monitoring schedule
 [shorter than 15 minutes](https://developer.apple.com/documentation/deviceactivity/deviceactivitycenter/monitoringerror/intervaltooshort).

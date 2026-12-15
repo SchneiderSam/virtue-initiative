@@ -1655,7 +1655,8 @@
         'AP-02':
           'The person picks single apps, whole categories, or both. Some can be unlocked, others always stay locked. Partners see how many, not which.',
         'AP-03': 'Three levels decide whether a code can be used. Strict is the default.',
-        'AP-04': 'Protected apps are locked unless a temporary unlock is running.',
+        'AP-04':
+          'Protected apps are locked unless a temporary unlock is running. The lock screen leads straight to the recording, or to a code when the level allows one.',
         'AP-05': 'Apps open only after one frame was received and scored.',
         'AP-06':
           'A stopped recording locks at once. After a crash, the lock returns in 15 minutes.',
@@ -1679,7 +1680,7 @@
         codeLength: ['AP-07', 'AP-08'],
         menu: ['AP-01'],
         safari: ['AP-04'],
-        shield: ['AP-04'],
+        shield: ['AP-02', 'AP-03', 'AP-04'],
         unlock: ['AP-03', 'AP-05', 'AP-07', 'AP-11', 'AP-13'],
         pause: ['AP-11'],
         picker: ['AP-05'],
@@ -1757,6 +1758,7 @@
         used: 0,
         backup: false,
         failNext: false,
+        fromLock: false, // came from the lock screen, so say that the way back is free
         screen: 'home',
         app: null,
         code: '',
@@ -1922,6 +1924,7 @@
       }
 
       const codeAllowed = () => S.level === 'flexible' || (S.level === 'backup' && S.backup);
+      const codeReady = () => codeAllowed() && S.mode !== 'off' && S.used < S.limit;
 
       function newCode() {
         const chars = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
@@ -1943,7 +1946,7 @@
       }
 
       const DO = {
-        home: () => (S.screen = 'home'),
+        home: () => ((S.fromLock = false), (S.screen = 'home')),
         safari: () => (S.screen = 'safari'),
         settings: () => ((S.banner = ''), (S.message = ''), (S.screen = 'settings')),
         menu: () => (S.screen = 'menu'),
@@ -2027,8 +2030,19 @@
             () => (S[target] = draft),
           );
         },
-        unlock: () => ((S.banner = ''), (S.message = ''), (S.screen = 'unlock')),
-        open: (app) => ((S.app = app), (S.screen = isLocked(app) ? 'shield' : 'app')),
+        unlock: () => (
+          (S.banner = ''),
+          (S.message = ''),
+          (S.fromLock = false),
+          (S.screen = 'unlock')
+        ),
+        open: (app) => (
+          (S.app = app),
+          (S.fromLock = false),
+          (S.screen = isLocked(app) ? 'shield' : 'app')
+        ),
+        lockRecord: () => (DO.picker(), (S.fromLock = true)),
+        lockCode: () => (DO.code(), (S.message = ''), (S.fromLock = true)),
         picker: () => ((S.message = ''), (S.screen = 'picker')),
         decline: () => {
           S.message = 'The recording was not started.';
@@ -2048,7 +2062,7 @@
           setMode('recording');
           log('A recording started and protected apps were opened.');
         },
-        stop: () => stopRecording(true),
+        stop: () => ((S.fromLock = false), stopRecording(true)),
         code: () => (newCode(), (S.banner = ''), (S.screen = 'code')),
         submit: () => {
           S.used += 1;
@@ -2249,6 +2263,9 @@
         const offerCode = some && ['locked', 'crashed'].includes(S.mode) && codeAllowed();
         const buttons =
           (S.message ? `<p class="error" role="alert">${S.message}</p>` : '') +
+          (S.fromLock && ['recording', 'code-gap'].includes(S.mode)
+            ? `<p role="status">You can go back to your app now.</p>`
+            : '') +
           (canRecord ? cta('Start Recording', 'picker', 'main') : '') +
           (S.mode === 'recording' ? cta('Stop Recording', 'stop', 'red') : '') +
           (offerCode ? cta('Use a Code', 'code', '', left <= 0) + `<p>${left} left today</p>` : '');
@@ -2346,6 +2363,25 @@
         }</div>`;
       }
 
+      // Apple's lock screen allows a title, a text and two buttons. A code can't be typed on it.
+      function lockScreen() {
+        const always = isAlways(S.app);
+        const text = always
+          ? 'You chose to keep this app locked.'
+          : S.paused
+            ? `Monitoring is paused. Resume it in Virtue${codeReady() ? ', or use a code' : ''}.`
+            : `Start a recording${codeReady() ? ' or use a code' : ''} to open this app.`;
+        const buttons = always
+          ? cta('Close', 'home', 'main')
+          : (S.paused
+              ? cta('Open Virtue', 'unlock', 'main')
+              : cta('Start Recording', 'lockRecord', 'main')) +
+            (codeReady() ? cta('Use a Code', 'lockCode') : cta('Close', 'home'));
+        return `${fakeApp()}<div class="layer shield">${tile('Virtue')}<h3 class="isnew">${S.app} Is ${always ? 'Always Locked' : 'Protected'}</h3>
+          <p>${text}</p>
+          <div class="stack">${buttons}</div></div>`;
+      }
+
       const SCREENS = {
         home: () =>
           `<div class="layer wall"><div class="scroll"><div class="icons">${APPS.map(appIcon).join('')}</div></div><div class="dock glass">${appIcon('Virtue')}</div></div>`,
@@ -2401,10 +2437,7 @@
           `<div class="layer" inert>${settings()}</div><div class="veil"><div class="alert glass" role="alertdialog" aria-modal="true"><h3>${S.pending.title}</h3>
           <p>${S.pending.text.replace(/ (was|were) /g, ' will be ')} Your partners will get an email.</p>
           <div class="stack">${cta(S.pending.action, 'confirm', S.pending.action === 'Turn Off' ? 'red' : 'main')}${cta('Cancel', 'cancel')}</div></div></div>`,
-        shield: () =>
-          `${fakeApp()}<div class="layer shield">${tile('Virtue')}<h3 class="isnew">${S.app} Is ${isAlways(S.app) ? 'Always Locked' : 'Protected'}</h3>
-          <p>${isAlways(S.app) ? 'You chose to keep this app locked.' : 'Open Virtue and start a recording to use this app.'}</p>
-          <div class="stack">${isAlways(S.app) ? cta('Close', 'home', 'main') : cta('Open Virtue', 'unlock', 'main') + cta('Close', 'home')}</div></div>`,
+        shield: lockScreen,
         unlock: virtueHome,
         safari: safariScreen,
         picker: () =>
@@ -2443,7 +2476,7 @@
             ? "This is the partner's own iPhone, with the Virtue website in Safari and the emails in Mail. Switch to Me to use the other phone."
             : 'This is the same website on a computer. Switch to Me to use the phone.';
         if (S.screen === 'picker')
-          return "This sheet stands for Apple's own picker. iOS decides how it really looks.";
+          return `${S.fromLock ? 'iOS opened Virtue, because only the app can ask for a recording. ' : ''}This sheet stands for Apple's own picker. iOS decides how it really looks.`;
         if (S.screen === 'apps')
           return "This sheet stands for Apple's own app picker. iOS decides how it really looks.";
         if (S.screen === 'app' && isUnlockable(S.app) && ['code-gap', 'crashed'].includes(S.mode))
@@ -2624,9 +2657,8 @@
             `Partner${fresh ? `<span class="new">${fresh} new</span>` : ''}`,
             !me,
           );
-        const noCode = !codeAllowed() || S.mode === 'off' || S.used >= S.limit;
         const unavailable = {
-          code: noCode,
+          code: !codeReady(),
           shield: !APPS.some(isUnlockable),
           always: !APPS.some(isAlways),
         };

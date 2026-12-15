@@ -65,7 +65,20 @@ available. The code MUST stop being available when the next recording starts.
 - Home MUST have one prominent button. It is the recording while one can be started, and the existing
   one otherwise, such as when protection is off or iOS is older than 27.
 - While protection is on, protected apps MUST be locked unless a temporary unlock is running.
-- The lock screen MUST say why the app is locked and how to unlock it.
+- The lock screen MUST say why the app is locked and offer the ways to unlock it that the level allows
+  right now. Each MUST be one tap away, without looking for it in Virtue:
+
+| State                                             | Main button     | Second button |
+| ------------------------------------------------- | --------------- | ------------- |
+| A recording is the only way                       | Start Recording | Close         |
+| A code is available too (AP-03) and some are left | Start Recording | Use a Code    |
+| Monitoring is paused (AP-11)                      | Open Virtue     | As above      |
+| The app is always locked (AP-02)                  | Close           | None          |
+
+- "Start Recording" MUST open Virtue with Apple's content picker already showing (AP-05). "Use a Code"
+  MUST open Virtue on the code screen (AP-07). The lock screen itself can do neither.
+- After an unlock that began on the lock screen, Virtue MUST say that the person can go back to the app.
+  It MUST NOT promise to open the app for them.
 - When Virtue can't tell whether monitoring works, protected apps MUST be locked.
 
 ## AP-05 Unlocking by recording
