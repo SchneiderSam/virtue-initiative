@@ -388,6 +388,10 @@
           </p>
         </section>
         <section>
+          <h2>Emails to partners</h2>
+          <ul id="mails"></ul>
+        </section>
+        <section>
           <h2>Log for today</h2>
           <ul id="log"></ul>
         </section>
@@ -412,6 +416,8 @@
       };
       const GAPS = ['code-gap', 'crashed', 'off'];
       const LEASE = 15;
+      const COLLECT = 5;
+      const VIRTUE = ['settings', 'confirm', 'unlock', 'picker', 'code'];
       const DAY_END = 1439;
       const RULES = {
         'AP-01': 'Protection is off until the person turns it on.',
@@ -422,7 +428,9 @@
         'AP-06':
           'A stopped recording locks at once. After a crash, the lock returns in 15 minutes.',
         'AP-07': 'The code is new each time, cannot be pasted, and has a daily limit.',
-        'AP-08': 'Loosening a setting works at once and emails partners.',
+        'AP-08':
+          'Loosening a setting works at once. Changes are combined into one email, sent after 5 minutes or when the person leaves Virtue.',
+        'AP-09': 'A code unlock is not a risk. It shows in the log and the overview only.',
         'AP-10': 'Partners see gaps at a glance, with the time and the reason.',
         'AP-12': 'Screenshots are taken at the usual random times while recording.',
       };
@@ -433,7 +441,7 @@
         shield: ['AP-04'],
         unlock: ['AP-03', 'AP-05', 'AP-07'],
         picker: ['AP-05'],
-        code: ['AP-07'],
+        code: ['AP-07', 'AP-09'],
         app: ['AP-05', 'AP-06', 'AP-12'],
       };
       // Made-up past days: [start, end, kind] in minutes. Everything else is locked.
@@ -504,6 +512,9 @@
         message: '',
         day: 6,
         log: [],
+        waiting: [],
+        sendAt: null,
+        mails: [],
       };
 
       const two = (n) => String(n).padStart(2, '0');
@@ -527,6 +538,13 @@
 
       function advance(minutes) {
         const target = Math.min(S.now + minutes, DAY_END);
+        if (S.sendAt !== null && S.sendAt <= target) {
+          const until = S.sendAt;
+          if (S.until === null || S.until > until) {
+            S.now = until;
+            sendMail();
+          }
+        }
         if (S.until !== null && S.until <= target) {
           S.now = S.until;
           log(
@@ -536,7 +554,18 @@
           );
           setMode('locked');
         }
+        if (S.sendAt !== null && S.sendAt <= target) {
+          S.now = S.sendAt;
+          sendMail();
+        }
         S.now = target;
+      }
+
+      // Combines all waiting changes into one email (AP-08).
+      function sendMail() {
+        if (S.waiting.length) S.mails.unshift({ at: S.now, changes: S.waiting });
+        S.waiting = [];
+        S.sendAt = null;
       }
 
       function stopRecording(byUser) {
@@ -612,7 +641,10 @@
         },
         confirm: () => {
           S.pending.apply();
-          log(S.pending.text, 'Partners emailed');
+          log(S.pending.text, 'In email');
+          S.waiting.push(S.pending.text);
+          S.sendAt ??= S.now + COLLECT;
+          if (S.mode === 'off') sendMail();
           S.pending = null;
           S.screen = 'settings';
         },
@@ -829,6 +861,17 @@
               )
               .join('')
           : '<li>No gaps on this day.</li>';
+        const list = (changes) => changes.map((text) => `<br>${text}`).join('');
+        $('mails').innerHTML =
+          (S.waiting.length
+            ? `<li class="entry"><time>${time(S.sendAt)}</time><span><span class="tag">Waiting</span> Sent at this time, or when you leave Virtue.${list(S.waiting)}</span></li>`
+            : '') +
+            S.mails
+              .map(
+                (m) =>
+                  `<li class="entry"><time>${time(m.at)}</time><span><b>App protection was loosened</b>${list(m.changes)}</span></li>`,
+              )
+              .join('') || '<li class="muted">None yet. Loosen a setting to send one.</li>';
         $('log').innerHTML = S.log.length
           ? S.log
               .map(
@@ -842,7 +885,9 @@
       document.addEventListener('click', (event) => {
         const el = event.target.closest('[data-do]');
         if (!el || el.disabled) return;
-        if (DO[el.dataset.do](el.dataset.arg) !== false) render();
+        const redraw = DO[el.dataset.do](el.dataset.arg) !== false;
+        if (!VIRTUE.includes(S.screen)) sendMail();
+        if (redraw) render();
       });
       document.addEventListener('change', (event) => {
         const el = event.target;

@@ -35,7 +35,8 @@ Every way to unlock gives the same thing: a **temporary unlock** with an end tim
 | Flexible    | Yes       | Any time                                              |
 
 Strict is the default. A person can loosen any setting alone and at once, and partners get an
-email. Code unlocks go in the log and the coverage overview, without an email.
+email. Changes made close together are combined into one email. Code unlocks go in the log and the
+coverage overview only. They send no email and don't count as a risk in the report.
 
 ## Decisions so far
 

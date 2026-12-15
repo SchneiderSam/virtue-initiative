@@ -98,19 +98,38 @@ Every change MUST take effect at once. No partner approval is needed.
 - A withdrawn permission MUST be reported the next time Virtue runs, because iOS may not say so
   earlier.
 
+**Collecting emails.** Changes made close together MUST be combined into one email that lists each of
+them.
+
+- The email MUST be sent 5 minutes after the first change in it, or as soon as the person leaves
+  Virtue, whichever comes first. iOS may suspend Virtue after that, so it can't wait longer. A later
+  change MUST NOT extend the 5 minutes.
+- Turning protection off, signing out and a withdrawn permission MUST send the email at once,
+  together with any changes still waiting.
+- A change that was undone before the email was sent MUST still be listed.
+- Waiting changes MUST survive a crash or restart, and MUST be sent the next time Virtue runs.
+- Each change MUST appear in the log with its own time, whether or not the email was sent yet.
+
 ## AP-09 Events
 
-All of these MUST travel in the encrypted batch (BATCH-003), so the server can't read them.
+All of these MUST travel in the encrypted batch (BATCH-003).
 
 | Event                     | Data                               | Concern | When                         |
 | ------------------------- | ---------------------------------- | ------- | ---------------------------- |
 | `app_protection_changed`  | what changed, old and new value    | 0%      | Not a change that emails     |
-| `app_protection_weakened` | what changed, old and new value    | 90%     | A change that emails (AP-08) |
+| `app_protection_weakened` | what changed, old and new value    | 80%     | A change that emails (AP-08) |
 | `app_unlock_started`      | `recording` or `code`, end time    | 0%      | A temporary unlock starts    |
 | `app_unlock_ended`        | start, end, recorded until, reason | 0%      | A temporary unlock ends      |
 
-A concern of 90% is what makes the existing server send an email at once. After a crash,
-`app_unlock_ended` MUST be recorded late but with the real times: `recorded until` is the last time
+The email is one entry in the upload's `notifications` (API-038), separate from the events. The
+concern stays below 90%, because the core already sends an email of its own for each event from 90%.
+The server can read a notification's title and details, so they MUST contain only the list of changed
+settings, and MUST NOT contain app names or unlock times.
+
+A code unlock has a concern of 0%, so it MUST NOT count as a risk in the report's summary (WEB-047).
+It shows in the log and in the coverage overview (AP-10) only.
+
+After a crash, `app_unlock_ended` MUST be recorded late but with the real times: `recorded until` is the last time
 monitoring was known to work, and everything after it is a gap.
 
 ## AP-10 Coverage overview
@@ -149,11 +168,8 @@ for their own devices.
 
 ## Open questions
 
-1. Should a code unlock have a concern above 0%, so that it counts in the report's summary (WEB-047)?
-2. Should an email wait a few minutes and combine several changes, so that editing three settings
-   doesn't send three?
-3. Should loosening take effect after a delay, such as one hour? The draft says at once, to match
+1. Should loosening take effect after a delay, such as one hour? The draft says at once, to match
    "Virtue reports; the person and their partners decide".
-4. Should the coverage overview later cover the other platforms, using missed and skipped
+2. Should the coverage overview later cover the other platforms, using missed and skipped
    screenshots?
-5. What happens to the daily limit when the person changes the phone's clock or time zone?
+3. What happens to the daily limit when the person changes the phone's clock or time zone?
