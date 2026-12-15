@@ -45,6 +45,8 @@ available. The code MUST stop being available when the next recording starts.
 
 ## AP-04 Locked by default
 
+- The app's Home MUST keep its monitoring status and buttons as they are. App protection MUST appear
+  there as one separate card below them, with its state, the ways to unlock, and a link to its settings.
 - While protection is on, protected apps MUST be locked unless a temporary unlock is running.
 - The lock screen MUST say why the app is locked and how to unlock it.
 - When Virtue can't tell whether monitoring works, protected apps MUST be locked.
@@ -142,15 +144,19 @@ monitoring was known to work, and everything after it is a gap.
 A partner MUST be able to see gaps without reading the log. The person MUST see the same overview
 for their own devices.
 
-- The web app's report MUST show one row per day and device, for the chosen day or week (WEB-046).
-- Each row MUST tell these states apart: locked, recorded, opened with a code, unmonitored after a
-  failure, protection off, and no data.
-- States MUST NOT differ by color alone.
-- The overview MUST be fully usable on a phone as well as on a computer. On a narrow screen nothing
-  may be cut off or need sideways scrolling, each day's bar MUST use the full width, and choosing a day
-  MUST work by touch. No information may be available only on hover.
-- Above the rows it MUST say how many gaps there were and how long they lasted in total.
-- Below the rows it MUST list each gap with its time, length and reason.
+- The web app's report MUST keep everything it shows today (WEB-046 to WEB-048) and add one section,
+  "App protection", after the flagged events. The summary at the top MUST say how many gaps there were
+  and lead to that section.
+- The section MUST say how many gaps there were and how long they lasted in total.
+- In the weekly report it MUST show one tile per day, for each device, with a symbol and the total
+  length of that day's gaps. If a day had several kinds of gaps, the symbol MUST show the most serious
+  one: protection off, then unmonitored after a failure, then opened with a code.
+- Below the tiles, and in the daily report, it MUST list every gap of the chosen day with its time,
+  length and reason, and how long was recorded.
+- Kinds of gaps MUST NOT differ by color alone.
+- The section MUST be fully usable on a phone as well as on a computer. On a narrow screen nothing may
+  be cut off or need sideways scrolling, and choosing a day MUST work by touch. No information may be
+  available only on hover.
 - "No data" MUST be counted separately from gaps, because the phone may only have been off.
 - The wording MUST NOT suggest that a gap means something happened.
 - It MUST say that it covers protected apps only. Other apps are monitored only while a recording
@@ -160,7 +166,7 @@ for their own devices.
 ## AP-11 Pausing, signing out and removing Virtue
 
 - Pausing monitoring (CLIENT-011) MUST end a recording and lock protected apps. Resuming MUST NOT
-  unlock them.
+  unlock them. A recording MUST NOT start while monitoring is paused.
 - Signing out MUST turn protection off after a confirmation that says so, and MUST report it as
   AP-08 does.
 - A help page MUST explain how to turn protection off before uninstalling, and what to do when apps

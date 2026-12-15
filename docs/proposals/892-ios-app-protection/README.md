@@ -41,6 +41,10 @@ coverage overview only. They send no email and don't count as a risk in the repo
 
 ## Decisions so far
 
+- Add to the existing apps and change nothing else. The iPhone app gets a card on Home and a row in
+  the menu, and the web app's report gets one section. "Show what's new" in the click dummy outlines
+  these parts. The texts that say Virtue only captures Safari need an update.
+- Use the web app's own components (`shared-web`) and no chart library.
 - Build the screens from standard SwiftUI components (`List`, `Toggle`, `Picker`, `.alert`, `.sheet`,
   `NavigationStack`), as most of the app already does, and color them with `VirtueBrand`. iOS then
   draws them in its current style. The click dummy imitates that look in HTML. Apple's own pickers
