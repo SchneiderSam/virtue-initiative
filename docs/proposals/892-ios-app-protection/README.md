@@ -1,0 +1,116 @@
+# iOS app protection
+
+**Status:** Proposal, not accepted. Nothing here is implemented. Tracks
+[issue #892](https://github.com/virtue-initiative/virtue-initiative/issues/892).
+
+Let a person choose apps on their iPhone that stay locked unless Virtue is monitoring the screen.
+The person picks how strict this is, and partners can see at a glance when a protected app was
+open without monitoring.
+
+| Read this                           | For                                                            |
+| ----------------------------------- | -------------------------------------------------------------- |
+| [Click dummy](prototype/index.html) | The behavior, clickable. Open the file in a browser.           |
+| [Draft spec](SPEC-DRAFT.md)         | The same behavior as rules, with draft IDs `AP-01` to `AP-12`. |
+| This page                           | Why, what must be proven first, and in what order to build it. |
+
+The click dummy shows which draft rules apply to each screen. If the two disagree, the draft spec
+wins.
+
+## Why
+
+Virtue on iOS monitors Safari only (CLIENT-032). Social apps, where explicit content often shows up
+in an ordinary feed, are not covered at all.
+
+## How it works
+
+Every way to unlock gives the same thing: a **temporary unlock** with an end time.
+
+- **Screen recording** renews the unlock for as long as monitoring works.
+- **A code** that the person types gives one fixed unlock, without monitoring.
+
+| Level       | Recording | Code                                                  |
+| ----------- | --------- | ----------------------------------------------------- |
+| Strict      | Yes       | Never                                                 |
+| With backup | Yes       | Only after the recording failed or was stopped by iOS |
+| Flexible    | Yes       | Any time                                              |
+
+Strict is the default. A person can loosen any setting alone and at once, and partners get an
+email. Code unlocks go in the log and the coverage overview, without an email.
+
+## Decisions so far
+
+- Protect selected apps only. "Everything except allowed apps" is left out.
+- One unlock opens all protected apps, because the recording covers the whole screen.
+- Use ScreenCaptureKit, not ReplayKit, so the feature needs iOS 27. Safari monitoring keeps working
+  on every version it supports today.
+- Two unlock methods only. Others, such as giving a reason or scanning a QR code, could use the same
+  temporary unlock later.
+
+ReplayKit is ruled out because Apple marks its
+[broadcast handler](https://developer.apple.com/documentation/replaykit/rpbroadcastsamplehandler) as
+no longer supported from iOS 27.
+[ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit) replaces it. With the
+`screen-capture` background mode, the app itself can
+[keep recording the full display](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-on-ios)
+while other apps are open, so no broadcast extension is needed.
+
+## Fit with the project goals
+
+[The overview](../../overview.md) says Virtue never stops the person from doing something, and lists
+blocking as a non-goal. This feature needs a narrow exception: an opt-in lock that the person sets
+on themselves and can always turn off. **The maintainers need to agree to that before any product
+code is written.**
+
+- **Privacy:** A recording covers every app on screen, not only the protected ones. Redaction and
+  encryption stay as they are. The coverage overview also shows partners when protected apps were
+  unlocked.
+- **Cost:** More screenshots are uploaded while recording. The rate is still one about every
+  5 minutes (CORE-003).
+- **Maintenance:** A second capture source on iOS, two new Apple frameworks and one new extension.
+
+## Phase 1: prove it on a device
+
+Build a throwaway app, outside this repo, that locks one app. It needs an iPhone with iOS 27 and a
+Mac with Xcode 27. The simulator is not enough.
+
+| #   | Question                                                                                    | Needed to continue                                                  |
+| --- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| 1   | Does the lock come back after Virtue crashes, is swiped away, or the phone restarts?        | Yes, every time, within the unlock's end time                       |
+| 2   | Can an extension lock again when the unlock ends, and what is the shortest time iOS allows? | Yes, in 15 minutes or less                                          |
+| 3   | What do screen lock, a call, low power mode and another recording do to the stream?         | Each outcome is known, and normal use does not stop it all the time |
+| 4   | Do `userStopped` and `systemStoppedStream` really tell the two cases apart?                 | Yes, or "With backup" must be dropped or redefined                  |
+| 5   | Can the Rust core score frames in the app while it is in the background?                    | No memory kills over a full day                                     |
+| 6   | How much battery does a day of recording use?                                               | Measured, then decided with the maintainers                         |
+| 7   | Does a still screen deliver no frames, and can that be told apart from a dead stream?       | Yes, otherwise reading would lock the app                           |
+| 8   | Are the names of chosen apps hidden from Virtue?                                            | Known. The draft assumes they are                                   |
+
+If 1 or 2 fails, drop the lock and propose screen recording alone.
+
+## Phase 2: agree on the scope
+
+1. The maintainers accept the exception to the non-goal, or don't.
+2. The team that owns the app's Apple account requests the Family Controls distribution entitlement,
+   for the app and for each extension that uses it. Developers report waits from days to more than a
+   month, so ask early. Development builds don't need it.
+3. The open questions in the [draft spec](SPEC-DRAFT.md#open-questions) are settled.
+
+## Phase 3: build it in small pull requests
+
+Each one updates the real specs first, then adds tests that cite them, then the code.
+
+| #   | Pull request                                        | Specs                                   |
+| --- | --------------------------------------------------- | --------------------------------------- |
+| 1   | Optional full-screen recording on iOS, with no lock | `client/SPEC.md`, `client/core/SPEC.md` |
+| 2   | Show recorded and unrecorded time to partners       | `web/SPEC.md`, `batch-format/SPEC.md`   |
+| 3   | Protected apps, Strict level only                   | `client/SPEC.md`, `docs/overview.md`    |
+| 4   | Code unlock, the other two levels, partner emails   | `client/SPEC.md`, `client/core/SPEC.md` |
+| 5   | Help pages and the roadmap entry                    | None                                    |
+
+The first pull request is useful alone and needs no exception to the project goals. The partner
+overview comes before the code unlock, so there is never a release with gaps that partners can't
+see.
+
+## When this is accepted
+
+Move the draft rules into the real `SPEC.md` files with real IDs, write a decision record in
+[`docs/decisions/`](../../decisions/README.md), and delete this folder once the feature ships.

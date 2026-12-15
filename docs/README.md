@@ -52,5 +52,6 @@ repeat them.
 
 - [`unused-code.md`](unused-code.md): finding unused TypeScript and CSS.
 - [`runbooks/`](runbooks/): one-off operational procedures.
+- [`proposals/`](proposals/): plans under discussion. Nothing in them is accepted or built yet.
 - [`../scripts/nsfw-eval/README.md`](../scripts/nsfw-eval/README.md): evaluating the NSFW classifier.
 - [`../images/README.md`](../images/README.md): the repo's image assets.

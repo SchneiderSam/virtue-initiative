@@ -1,0 +1,865 @@
+<!doctype html>
+<!-- Click dummy for the iOS app protection proposal. Self-contained: no build, no network.
+     Rule IDs (AP-01 ...) refer to ../SPEC-DRAFT.md. Colors follow shared-web/DESIGN-GUIDELINES.md. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>iOS app protection: click dummy</title>
+    <style>
+      :root {
+        --bg: #f4efe3;
+        --surface: #fbf7ea;
+        --subtle: #ebe4ce;
+        --border: #d9d1bc;
+        --text: #1b1a16;
+        --muted: #6a6655;
+        --accent: #1e3a2e;
+        --good: #4f7a5a;
+        --warning: #9c6b2e;
+        --danger: #b91c1c;
+        --serif: 'Source Serif 4', Georgia, serif;
+        --sans: 'IBM Plex Sans', system-ui, sans-serif;
+        --mono: 'IBM Plex Mono', ui-monospace, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 24px 16px 48px;
+        background: var(--bg);
+        color: var(--text);
+        font: 15px/1.5 var(--sans);
+      }
+      main,
+      header {
+        max-width: 1120px;
+        margin: 0 auto;
+      }
+      h1,
+      h2,
+      h3 {
+        font-family: var(--serif);
+        line-height: 1.25;
+        margin: 0;
+      }
+      h1 {
+        font-size: 28px;
+      }
+      h2 {
+        font-size: 20px;
+        margin-bottom: 8px;
+      }
+      h3 {
+        font-size: 16px;
+      }
+      p {
+        margin: 6px 0;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 13.5px;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 340px minmax(0, 1fr);
+        gap: 32px;
+        margin-top: 24px;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        min-height: 44px;
+        padding: 8px 14px;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: var(--surface);
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      .primary {
+        background: var(--accent);
+        color: var(--surface);
+        border-color: var(--accent);
+        font-weight: 600;
+      }
+      .phone {
+        border: 8px solid var(--text);
+        border-radius: 40px;
+        background: var(--surface);
+        height: 660px;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .bar {
+        display: flex;
+        justify-content: space-between;
+        padding: 10px 22px 6px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .rec {
+        color: var(--danger);
+      }
+      .note {
+        margin: 4px 12px;
+        text-align: left;
+        font-size: 13.5px;
+        background: var(--subtle);
+      }
+      .screen {
+        flex: 1;
+        overflow: auto;
+        padding: 12px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .center {
+        justify-content: center;
+        text-align: center;
+      }
+      .home {
+        min-height: 40px;
+        border: 0;
+        background: none;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .icons {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+      }
+      .icon {
+        padding: 14px 4px;
+        font-size: 13px;
+      }
+      .icon span {
+        display: block;
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+      .push {
+        flex: 1;
+      }
+      .opt {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 8px 10px;
+        cursor: pointer;
+      }
+      .opt:has(:checked) {
+        border-color: var(--accent);
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
+      .opt small {
+        display: block;
+        color: var(--muted);
+      }
+      .opt input {
+        margin-top: 4px;
+        accent-color: var(--accent);
+      }
+      .line {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        min-height: 36px;
+      }
+      .line select {
+        min-height: 36px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+      }
+      .code {
+        font: 17px/1.7 var(--mono);
+        background: var(--subtle);
+        padding: 10px;
+        user-select: none;
+      }
+      .screen input[type='text'] {
+        width: 100%;
+        min-height: 44px;
+        padding: 8px;
+        font: 16px var(--mono);
+        border: 1px solid var(--border);
+        background: var(--bg);
+      }
+      section {
+        border-top: 1px solid var(--border);
+        padding: 16px 0;
+      }
+      section:first-child {
+        border: 0;
+        padding-top: 0;
+      }
+      .sim {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .sim label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 44px;
+      }
+      .id {
+        font: 500 12.5px var(--mono);
+        color: var(--accent);
+        margin-right: 8px;
+      }
+      ul {
+        list-style: none;
+        margin: 8px 0 0;
+        padding: 0;
+      }
+      li {
+        padding: 5px 0;
+      }
+      .day {
+        display: grid;
+        grid-template-columns: 62px minmax(0, 1fr) 96px;
+        gap: 10px;
+        align-items: center;
+        width: 100%;
+        min-height: 40px;
+        padding: 4px 6px;
+        border-color: transparent;
+        background: none;
+        text-align: left;
+        font-size: 13.5px;
+      }
+      .day[aria-pressed='true'] {
+        background: var(--surface);
+        border-color: var(--border);
+      }
+      .day .sum {
+        text-align: right;
+      }
+      .track {
+        position: relative;
+        display: block;
+        height: 24px;
+        background: var(--subtle);
+      }
+      .seg {
+        position: absolute;
+        bottom: 0;
+        height: 10px;
+        min-width: 3px;
+      }
+      .k {
+        display: inline-block;
+        width: 16px;
+        height: 12px;
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      .locked {
+        background: var(--subtle);
+        border: 1px solid var(--border);
+      }
+      .recording {
+        background: var(--good);
+      }
+      .seg.code-gap,
+      .seg.crashed,
+      .seg.off,
+      .seg.nodata {
+        height: 24px;
+      }
+      .code-gap {
+        background: var(--warning);
+      }
+      .crashed {
+        background: var(--danger);
+      }
+      .off {
+        background: repeating-linear-gradient(45deg, var(--text) 0 3px, var(--subtle) 3px 7px);
+      }
+      .nodata {
+        background: repeating-linear-gradient(90deg, #9c9682 0 1px, var(--bg) 1px 5px);
+      }
+      .future {
+        background: var(--bg);
+        height: 24px;
+      }
+      .axis,
+      .legend {
+        color: var(--muted);
+        font-size: 12.5px;
+      }
+      .axis {
+        display: flex;
+        justify-content: space-between;
+        margin: 2px 112px 8px 78px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 16px;
+      }
+      .entry {
+        display: grid;
+        grid-template-columns: 52px minmax(0, 1fr);
+        gap: 10px;
+        border-top: 1px solid var(--border);
+      }
+      .entry time {
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .tag {
+        display: inline-block;
+        border-radius: 2px;
+        padding: 0 6px;
+        font-size: 12.5px;
+        background: rgba(156, 107, 46, 0.14);
+        color: #7a5120;
+      }
+      @media (max-width: 800px) {
+        main {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .phone {
+          width: 100%;
+          max-width: 340px;
+          margin: 0 auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>iOS app protection</h1>
+      <p class="muted">
+        Click dummy for a proposal. Nothing is recorded, locked or sent. App names and past days are
+        made up.
+      </p>
+    </header>
+    <main>
+      <div>
+        <div class="phone">
+          <div class="bar"><span id="clock"></span><span id="status"></span></div>
+          <div id="banner"></div>
+          <div class="screen" id="screen"></div>
+          <button class="home" data-do="home">Home screen</button>
+        </div>
+      </div>
+      <div>
+        <section>
+          <h2>Simulate</h2>
+          <p class="muted" id="hint"></p>
+          <div class="sim" id="sim"></div>
+        </section>
+        <section>
+          <h2>Draft rules on this screen</h2>
+          <ul id="rules"></ul>
+        </section>
+        <section>
+          <h2>What the partner sees</h2>
+          <p id="summary"></p>
+          <div id="days"></div>
+          <div class="axis"><span>0:00</span><span>12:00</span><span>24:00</span></div>
+          <div class="legend" id="legend"></div>
+          <h3 id="gapTitle" style="margin-top: 16px"></h3>
+          <ul id="gaps"></ul>
+          <p class="muted">
+            This overview covers protected apps only. A gap means Virtue was not monitoring them. It
+            does not mean that something happened.
+          </p>
+        </section>
+        <section>
+          <h2>Log for today</h2>
+          <ul id="log"></ul>
+        </section>
+      </div>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const APPS = ['Social', 'Forum', 'Video'];
+      const LEVELS = {
+        strict: ['Strict', 'Open apps only while recording.'],
+        backup: ['With backup', 'Use a code if the recording fails or iOS stops it.'],
+        flexible: ['Flexible', 'Use a recording or a code at any time.'],
+      };
+      const RANK = ['strict', 'backup', 'flexible'];
+      const KIND = {
+        locked: 'Locked',
+        recording: 'Recorded',
+        'code-gap': 'Opened with a code',
+        crashed: 'Unmonitored after a failure',
+        off: 'Protection off',
+        nodata: 'No data',
+      };
+      const GAPS = ['code-gap', 'crashed', 'off'];
+      const LEASE = 15;
+      const DAY_END = 1439;
+      const RULES = {
+        'AP-01': 'Protection is off until the person turns it on.',
+        'AP-02': 'One unlock opens all protected apps. Partners see how many, not which.',
+        'AP-03': 'Three levels decide whether a code can be used. Strict is the default.',
+        'AP-04': 'Protected apps are locked unless a temporary unlock is running.',
+        'AP-05': 'Apps open only after one frame was received and scored.',
+        'AP-06':
+          'A stopped recording locks at once. After a crash, the lock returns in 15 minutes.',
+        'AP-07': 'The code is new each time, cannot be pasted, and has a daily limit.',
+        'AP-08': 'Loosening a setting works at once and emails partners.',
+        'AP-10': 'Partners see gaps at a glance, with the time and the reason.',
+        'AP-12': 'Screenshots are taken at the usual random times while recording.',
+      };
+      const SCREEN_RULES = {
+        home: ['AP-04', 'AP-10'],
+        settings: ['AP-01', 'AP-02', 'AP-03', 'AP-08'],
+        confirm: ['AP-08'],
+        shield: ['AP-04'],
+        unlock: ['AP-03', 'AP-05', 'AP-07'],
+        picker: ['AP-05'],
+        code: ['AP-07'],
+        app: ['AP-05', 'AP-06', 'AP-12'],
+      };
+      // Made-up past days: [start, end, kind] in minutes. Everything else is locked.
+      const PAST = [
+        [
+          'Wed',
+          [
+            [450, 480, 'recording'],
+            [1110, 1200, 'recording'],
+          ],
+        ],
+        [
+          'Thu',
+          [
+            [720, 750, 'recording'],
+            [1260, 1275, 'code-gap'],
+          ],
+        ],
+        [
+          'Fri',
+          [
+            [480, 500, 'recording'],
+            [500, 515, 'crashed'],
+            [1140, 1230, 'recording'],
+          ],
+        ],
+        [
+          'Sat',
+          [
+            [600, 690, 'recording'],
+            [840, 1140, 'nodata'],
+          ],
+        ],
+        [
+          'Sun',
+          [
+            [780, 840, 'recording'],
+            [1320, 1380, 'off'],
+          ],
+        ],
+        [
+          'Mon',
+          [
+            [430, 455, 'recording'],
+            [1080, 1170, 'recording'],
+          ],
+        ],
+      ];
+
+      const S = {
+        now: 600,
+        mode: 'locked',
+        since: 0,
+        until: null,
+        segs: [],
+        apps: new Set(APPS),
+        level: 'strict',
+        minutes: 15,
+        limit: 2,
+        used: 0,
+        backup: false,
+        failNext: false,
+        screen: 'home',
+        app: null,
+        code: '',
+        pending: null,
+        banner: '',
+        message: '',
+        day: 6,
+        log: [],
+      };
+
+      const two = (n) => String(n).padStart(2, '0');
+      const time = (m) => `${Math.floor(m / 60)}:${two(m % 60)}`;
+      const length = (m) =>
+        m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
+      const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+      const isOpen = () => ['recording', 'code-gap', 'crashed'].includes(S.mode);
+      const isLocked = (app) => S.apps.has(app) && S.mode === 'locked';
+      const log = (text, tag = '') => S.log.unshift({ at: S.now, text, tag });
+
+      function setMode(mode, until = null) {
+        if (mode !== S.mode) {
+          if (S.now > S.since) S.segs.push([S.since, S.now, S.mode]);
+          S.since = S.now;
+        }
+        S.mode = mode;
+        S.until = until;
+        if (S.screen === 'app' && isLocked(S.app)) S.screen = 'shield';
+      }
+
+      function advance(minutes) {
+        const target = Math.min(S.now + minutes, DAY_END);
+        if (S.until !== null && S.until <= target) {
+          S.now = S.until;
+          log(
+            S.mode === 'crashed'
+              ? 'Protected apps were locked again. Virtue had stopped monitoring.'
+              : 'The code unlock ended and protected apps were locked again.',
+          );
+          setMode('locked');
+        }
+        S.now = target;
+      }
+
+      function stopRecording(byUser) {
+        S.backup = !byUser;
+        log(
+          byUser
+            ? 'The recording was stopped by the user. Protected apps were locked.'
+            : 'iOS stopped the recording. Protected apps were locked.',
+        );
+        setMode('locked');
+        if (!byUser)
+          S.banner =
+            'The recording stopped and your protected apps are locked. Tap to unlock them.';
+      }
+
+      const codeAllowed = () => S.level === 'flexible' || (S.level === 'backup' && S.backup);
+
+      function newCode() {
+        const chars = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+        const random = crypto.getRandomValues(new Uint32Array(32));
+        S.code = Array.from(random, (n) => chars[n % chars.length])
+          .join('')
+          .replace(/(.{4})(?=.)/g, '$1 ');
+      }
+
+      const plain = (text) => text.replace(/\s/g, '');
+
+      // A change is applied at once, or after confirmation when it emails partners (AP-08).
+      function change(text, weaker, apply) {
+        if (!weaker) {
+          apply();
+          log(text);
+        } else {
+          S.pending = { text, apply };
+          S.screen = 'confirm';
+        }
+      }
+
+      const DO = {
+        home: () => (S.screen = 'home'),
+        settings: () => (S.screen = 'settings'),
+        unlock: () => ((S.banner = ''), (S.message = ''), (S.screen = 'unlock')),
+        open: (app) => ((S.app = app), (S.screen = isLocked(app) ? 'shield' : 'app')),
+        picker: () => ((S.message = ''), (S.screen = 'picker')),
+        decline: () => {
+          S.message = 'The recording was not started.';
+          S.screen = 'unlock';
+        },
+        record: () => {
+          S.screen = 'unlock';
+          if (S.failNext) {
+            S.failNext = false;
+            S.backup = true;
+            S.message = 'The recording could not start. Try again.';
+            log('A recording failed to start.');
+            return;
+          }
+          S.backup = false;
+          S.message = '';
+          setMode('recording');
+          log('A recording started and protected apps were opened.');
+        },
+        stop: () => stopRecording(true),
+        code: () => (newCode(), (S.screen = 'code')),
+        submit: () => {
+          S.used += 1;
+          setMode('code-gap', S.now + S.minutes);
+          log(
+            `Protected apps were opened with a code for ${S.minutes} minutes, without monitoring.`,
+            'Gap',
+          );
+          S.screen = 'unlock';
+        },
+        confirm: () => {
+          S.pending.apply();
+          log(S.pending.text, 'Partners emailed');
+          S.pending = null;
+          S.screen = 'settings';
+        },
+        cancel: () => ((S.pending = null), (S.screen = 'settings')),
+        power: () => {
+          if (S.mode === 'off')
+            change('App protection was turned on.', false, () => setMode('locked'));
+          else change('App protection was turned off.', true, () => setMode('off'));
+        },
+        system: () => stopRecording(false),
+        crash: () => {
+          S.backup = true;
+          setMode('crashed', S.now + LEASE);
+        },
+        restart: () => {
+          S.screen = 'home';
+          S.banner = '';
+          if (S.mode === 'recording') DO.crash();
+        },
+        wait: (minutes) => advance(Number(minutes)),
+        fill: () => {
+          $('typed').value = S.code;
+          $('submit').disabled = false;
+          return false;
+        },
+        day: (day) => (S.day = Number(day)),
+      };
+
+      const CHANGE = {
+        level: (value) =>
+          change(
+            `The protection level was changed from ${LEVELS[S.level][0]} to ${LEVELS[value][0]}.`,
+            RANK.indexOf(value) > RANK.indexOf(S.level),
+            () => (S.level = value),
+          ),
+        app: (value, on) => {
+          if (!on && S.apps.size === 1) {
+            S.message = 'Keep at least one app, or turn protection off.';
+            return;
+          }
+          const left = S.apps.size + (on ? 1 : -1);
+          change(
+            `An app was ${on ? 'added to' : 'removed from'} protection, which leaves ${count(left, 'protected app')}.`,
+            !on,
+            () => (on ? S.apps.add(value) : S.apps.delete(value)),
+          );
+        },
+        minutes: (value) =>
+          change(
+            `Code unlocks were changed from ${S.minutes} to ${value} minutes.`,
+            Number(value) > S.minutes,
+            () => (S.minutes = Number(value)),
+          ),
+        limit: (value) =>
+          change(
+            `The daily limit for code unlocks was changed from ${S.limit} to ${value}.`,
+            Number(value) > S.limit,
+            () => (S.limit = Number(value)),
+          ),
+        failNext: (_, on) => (S.failNext = on),
+      };
+
+      const button = (label, action, arg = '', cls = '', off = false) =>
+        `<button class="${cls}" data-do="${action}" data-arg="${arg}" ${off ? 'disabled' : ''}>${label}</button>`;
+      const select = (name, label, values, current, unit) =>
+        `<label class="line">${label}<select data-change="${name}">${values
+          .map(
+            (v) => `<option value="${v}" ${v === current ? 'selected' : ''}>${v}${unit}</option>`,
+          )
+          .join('')}</select></label>`;
+
+      const SCREENS = {
+        home: () => `<div class="icons">
+          ${APPS.map((a) => `<button class="icon" data-do="open" data-arg="${a}">${a}<span>${isLocked(a) ? 'Locked' : 'Open'}</span></button>`).join('')}
+          <button class="icon" data-do="open" data-arg="Maps">Maps<span>Open</span></button>
+          <button class="icon primary" data-do="unlock">Virtue</button></div>`,
+        settings: () =>
+          S.mode === 'off'
+            ? `<h3>App Protection</h3><p>Lock the apps you choose unless Virtue is monitoring your screen.</p>
+               ${button('Turn On Protection', 'power', '', 'primary')}${button('Back', 'unlock')}`
+            : `<h3>App Protection</h3>
+          <b>Protected apps</b>
+          ${APPS.map((a) => `<label class="line">${a}<input type="checkbox" data-change="app" value="${a}" ${S.apps.has(a) ? 'checked' : ''}></label>`).join('')}
+          ${S.message ? `<p role="alert">${S.message}</p>` : ''}
+          <b>Level</b>
+          ${RANK.map((l) => `<label class="opt"><input type="radio" name="level" data-change="level" value="${l}" ${S.level === l ? 'checked' : ''}><span>${LEVELS[l][0]}<small>${LEVELS[l][1]}</small></span></label>`).join('')}
+          ${S.level === 'strict' ? '' : select('minutes', 'Code opens apps for', [15, 30, 60], S.minutes, ' min') + select('limit', 'Codes per day', [1, 2, 3, 4, 5], S.limit, '')}
+          ${button('Turn Off Protection', 'power')}${button('Back', 'unlock')}`,
+        confirm: () => `<div class="push"></div><h3>Tell your partners?</h3>
+          <p>${S.pending.text.replace(' was ', ' will be ').replace(' were ', ' will be ')}</p>
+          <p>Your partners will get an email about this change.</p>
+          ${button('Change and Notify Partners', 'confirm', '', 'primary')}${button('Cancel', 'cancel')}<div class="push"></div>`,
+        shield: () => `<div class="push"></div><h3>${S.app} is protected</h3>
+          <p>Open Virtue and start a recording to use this app.</p><div class="push"></div>
+          ${button('Open Virtue', 'unlock', '', 'primary')}${button('Close', 'home')}`,
+        unlock: () => {
+          const left = S.limit - S.used;
+          let body;
+          if (S.mode === 'off')
+            body = `<h3>App Protection is off</h3><p>Your apps are not locked.</p>`;
+          else if (S.mode === 'recording')
+            body = `<h3>Your apps are open</h3><p>Virtue is monitoring your screen while you record.</p>${button('Stop Recording', 'stop')}`;
+          else {
+            body =
+              S.mode === 'code-gap'
+                ? `<h3>Your apps are open until ${time(S.until)}</h3><p>Virtue is not monitoring them. Start a recording to turn monitoring on.</p>`
+                : S.mode === 'crashed'
+                  ? `<h3>Monitoring stopped</h3><p>Your apps will lock at ${time(S.until)}. Start a recording to keep them open.</p>`
+                  : `<h3>Your apps are locked</h3><p>Start a recording to open them. Virtue checks your screen on this iPhone.</p>`;
+            body += button('Start Recording', 'picker', '', 'primary');
+            if (S.message) body += `<p role="alert">${S.message}</p>`;
+            if (codeAllowed() && S.mode !== 'code-gap')
+              body += `<div class="push"></div><p>${
+                left > 0
+                  ? `You can open your apps with a code for ${S.minutes} minutes. Your partners will see this. You have ${left} left today.`
+                  : 'You have used all your codes for today.'
+              }</p>${button('Use a Code', 'code', '', '', left <= 0)}`;
+          }
+          return `${body}<div class="push"></div>${button('App Protection Settings', 'settings')}`;
+        },
+        picker: () => `<div class="push"></div><h3>Share your entire screen with Virtue?</h3>
+          <p>This stands for Apple's own dialog.</p>
+          ${button('Share Screen', 'record', '', 'primary')}${button('Cancel', 'decline')}<div class="push"></div>`,
+        code: () => `<h3>Type this code</h3><p>You can't paste it. Spaces don't matter.</p>
+          <div class="code">${S.code}</div>
+          <input type="text" id="typed" aria-label="Code" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <p>Your apps will open for ${S.minutes} minutes without monitoring. Your partners will see this.</p>
+          <button id="submit" class="primary" data-do="submit" disabled>Open for ${S.minutes} Minutes</button>${button('Cancel', 'unlock')}`,
+        app: () =>
+          `<div class="push"></div><h3>${S.app}</h3><p>${
+            !S.apps.has(S.app)
+              ? 'This app is not protected.'
+              : S.mode === 'recording'
+                ? 'Open. Virtue is monitoring.'
+                : 'Open. Virtue is not monitoring.'
+          }</p><div class="push"></div>`,
+      };
+
+      function today() {
+        const segs = [...S.segs];
+        if (S.now > S.since) segs.push([S.since, S.now, S.mode]);
+        return segs.filter(([, , kind]) => kind !== 'locked');
+      }
+
+      function hint() {
+        if (S.screen === 'code') return 'Type the code on the phone, or let the dummy fill it in.';
+        if (S.mode === 'recording')
+          return 'A recording is running. Let time pass, then stop it in different ways.';
+        if (S.mode === 'crashed')
+          return 'The lock returns without Virtue. Let 15 minutes pass to see it.';
+        if (S.mode === 'off') return 'Turn protection on in Virtue to lock the apps again.';
+        if (S.level === 'strict')
+          return 'Open a locked app and start a recording. Then try the other levels in Virtue.';
+        return 'Open Virtue to unlock the apps, or let the next recording fail.';
+      }
+
+      function render() {
+        const recording = S.mode === 'recording';
+        $('clock').textContent = time(S.now);
+        $('status').innerHTML = recording ? '<span class="rec">Recording</span>' : '';
+        $('banner').innerHTML = S.banner ? button(S.banner, 'unlock', '', 'note') : '';
+        $('screen').className =
+          `screen ${['shield', 'app', 'picker', 'confirm'].includes(S.screen) ? 'center' : ''}`;
+        $('screen').innerHTML = SCREENS[S.screen]();
+        $('hint').textContent = hint();
+        const end = S.now >= DAY_END;
+        $('sim').innerHTML =
+          button('Wait 5 minutes', 'wait', 5, '', end) +
+          button('Wait 1 hour', 'wait', 60, '', end) +
+          button('iOS stops the recording', 'system', '', '', !recording) +
+          button('Virtue crashes', 'crash', '', '', !recording) +
+          button('Restart the iPhone', 'restart') +
+          (S.screen === 'code' ? button('Fill in the code', 'fill') : '') +
+          `<label><input type="checkbox" data-change="failNext" ${S.failNext ? 'checked' : ''}> Next recording fails to start</label>`;
+        $('rules').innerHTML = SCREEN_RULES[S.screen]
+          .map((id) => `<li><span class="id">${id}</span>${RULES[id]}</li>`)
+          .join('');
+
+        const days = [...PAST, ['Today', today()]];
+        const gapsOf = (segs) => segs.filter(([, , kind]) => GAPS.includes(kind));
+        const total = (segs) => segs.reduce((sum, [from, to]) => sum + to - from, 0);
+        const all = days.flatMap(([, segs]) => gapsOf(segs));
+        const missing = total(days.flatMap(([, segs]) => segs.filter(([, , k]) => k === 'nodata')));
+        $('summary').innerHTML =
+          `<b>${count(all.length, 'gap')} in the last 7 days, ${length(total(all))} in total.</b> ` +
+          `There was also ${length(missing)} without data.`;
+        $('days').innerHTML = days
+          .map(([name, segs], i) => {
+            const bars = segs
+              .map(
+                ([from, to, kind]) =>
+                  `<span class="seg ${kind}" style="left:${from / 14.4}%;width:${(to - from) / 14.4}%"></span>`,
+              )
+              .join('');
+            const future =
+              i === 6
+                ? `<span class="seg future" style="left:${S.now / 14.4}%;right:0"></span>`
+                : '';
+            const gaps = total(gapsOf(segs));
+            return `<button class="day" data-do="day" data-arg="${i}" aria-pressed="${S.day === i}"><span>${name}</span><span class="track">${bars}${future}</span><span class="sum">${gaps ? length(gaps) : 'No gaps'}</span></button>`;
+          })
+          .join('');
+        $('legend').innerHTML = Object.entries(KIND)
+          .map(([kind, name]) => `<span><span class="k ${kind}"></span>${name}</span>`)
+          .join('');
+        const [name, segs] = days[S.day];
+        const shown = segs.filter(([, , kind]) => kind !== 'recording');
+        $('gapTitle').textContent = `Gaps: ${name}`;
+        $('gaps').innerHTML = shown.length
+          ? shown
+              .map(
+                ([from, to, kind]) =>
+                  `<li><span class="k ${kind}"></span>${time(from)} to ${time(to)}, ${length(to - from)}. ${KIND[kind]}.</li>`,
+              )
+              .join('')
+          : '<li>No gaps on this day.</li>';
+        $('log').innerHTML = S.log.length
+          ? S.log
+              .map(
+                (e) =>
+                  `<li class="entry"><time>${time(e.at)}</time><span>${e.text} ${e.tag ? `<span class="tag">${e.tag}</span>` : ''}</span></li>`,
+              )
+              .join('')
+          : '<li class="muted">Nothing yet. Use the phone to create entries.</li>';
+      }
+
+      document.addEventListener('click', (event) => {
+        const el = event.target.closest('[data-do]');
+        if (!el || el.disabled) return;
+        if (DO[el.dataset.do](el.dataset.arg) !== false) render();
+      });
+      document.addEventListener('change', (event) => {
+        const el = event.target;
+        if (!el.dataset.change) return;
+        S.message = '';
+        CHANGE[el.dataset.change](el.value, el.checked);
+        render();
+      });
+      document.addEventListener('input', (event) => {
+        if (event.target.id === 'typed')
+          $('submit').disabled = plain(event.target.value) !== plain(S.code);
+      });
+      for (const type of ['paste', 'drop'])
+        document.addEventListener(type, (event) => {
+          if (event.target.id === 'typed') event.preventDefault();
+        });
+      render();
+    </script>
+  </body>
+</html>

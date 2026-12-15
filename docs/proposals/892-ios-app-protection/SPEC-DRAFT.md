@@ -1,0 +1,159 @@
+# Draft spec: iOS app protection
+
+A draft for discussion. It is not a source of truth, and no test may cite it. The `AP-` IDs exist
+only so that the [click dummy](prototype/index.html) and reviews can refer to a rule. Accepted rules
+move to the real specs and get real IDs there.
+
+**Terms**
+
+- **Protected app:** an app the person chose to lock.
+- **Temporary unlock:** a period with an end time in which all protected apps are open.
+- **Recorded unlock:** a temporary unlock kept alive by a working screen recording.
+- **Code unlock:** a temporary unlock given for typing a code. Protected apps are not monitored.
+- **Gap:** a time when protected apps could be opened without monitoring.
+
+## AP-01 Scope
+
+- App protection MUST be off until the person turns it on. Everything else in Virtue MUST work
+  without it.
+- It MUST be offered only on iOS 27 and later, and only while signed in.
+- It MUST NOT change Safari monitoring (CLIENT-032).
+- Turning it on MUST ask for the Screen Time permission. If the person declines, it MUST stay off.
+
+## AP-02 Protected apps
+
+- The person MUST choose the apps in Apple's app picker. At least one app MUST be chosen.
+- One temporary unlock MUST open all protected apps.
+- Partners MUST see how many apps are protected, not which ones.
+
+## AP-03 Levels
+
+The person MUST choose one level. The default MUST be Strict.
+
+| Level       | Recorded unlock | Code unlock                                                        |
+| ----------- | --------------- | ------------------------------------------------------------------ |
+| Strict      | Allowed         | Never                                                              |
+| With backup | Allowed         | Only after a recording failed to start or ended without the person |
+| Flexible    | Allowed         | Any time                                                           |
+
+With backup, a recording that the person stopped, or declined to start, MUST NOT make the code
+available. The code MUST stop being available when the next recording starts.
+
+## AP-04 Locked by default
+
+- While protection is on, protected apps MUST be locked unless a temporary unlock is running.
+- The lock screen MUST say why the app is locked and how to unlock it.
+- When Virtue can't tell whether monitoring works, protected apps MUST be locked.
+
+## AP-05 Unlocking by recording
+
+- The person MUST start the recording through Apple's content picker, for the whole display.
+- Protected apps MUST stay locked until one frame has been received and scored on the device. That
+  first frame MUST NOT be uploaded only because of this check.
+- The unlock MUST be renewed only while the stream is running and the last scoring succeeded.
+- A still screen that sends no new frames MUST NOT count as a failure.
+
+## AP-06 Losing the recording
+
+| What happened                                          | Protected apps                                |
+| ------------------------------------------------------ | --------------------------------------------- |
+| The person stops the recording                         | Lock at once                                  |
+| iOS stops the recording                                | Lock at once                                  |
+| Scoring fails repeatedly                               | Lock at once                                  |
+| Virtue crashes or is closed                            | Lock when the unlock ends, 15 minutes at most |
+| The phone restarts                                     | Lock when the unlock ends, 15 minutes at most |
+| The phone is locked or takes a call, recording goes on | Stay open                                     |
+
+- When iOS stops the recording, Virtue MUST show a notification that leads back to the unlock
+  screen. It MUST NOT claim that it can restart the recording alone.
+- The lock after a crash MUST NOT depend on Virtue's app running.
+- Losing a recording MUST NOT email partners.
+
+## AP-07 Unlocking with a code
+
+- The code MUST be random, new for each attempt, and 32 characters long. It MUST NOT contain
+  characters that are easily confused, such as `0` and `O`.
+- Pasting MUST NOT be possible. Spaces MUST be ignored.
+- Before the person starts, the screen MUST say how long the apps will be open, how many code unlocks
+  are left today, and that partners will see it.
+- A code unlock MUST last 15, 30 or 60 minutes, 15 by default, and MUST NOT be renewed.
+- The person MUST choose a daily limit from 1 to 5, 2 by default. It MUST reset at local midnight.
+- Starting a recording during a code unlock MUST turn it into a recorded unlock.
+
+## AP-08 Changing settings
+
+Every change MUST take effect at once. No partner approval is needed.
+
+| Partners are emailed             | Partners are not emailed |
+| -------------------------------- | ------------------------ |
+| A less strict level              | A stricter level         |
+| A protected app removed          | A protected app added    |
+| Longer code unlocks              | Shorter code unlocks     |
+| More code unlocks per day        | Fewer code unlocks       |
+| Protection turned off            | Protection turned on     |
+| Screen Time permission withdrawn |                          |
+
+- Before a change that emails partners, Virtue MUST say so and ask for confirmation.
+- The person MUST always be able to turn protection off in Virtue, whatever the level.
+- A withdrawn permission MUST be reported the next time Virtue runs, because iOS may not say so
+  earlier.
+
+## AP-09 Events
+
+All of these MUST travel in the encrypted batch (BATCH-003), so the server can't read them.
+
+| Event                     | Data                               | Concern | When                         |
+| ------------------------- | ---------------------------------- | ------- | ---------------------------- |
+| `app_protection_changed`  | what changed, old and new value    | 0%      | Not a change that emails     |
+| `app_protection_weakened` | what changed, old and new value    | 90%     | A change that emails (AP-08) |
+| `app_unlock_started`      | `recording` or `code`, end time    | 0%      | A temporary unlock starts    |
+| `app_unlock_ended`        | start, end, recorded until, reason | 0%      | A temporary unlock ends      |
+
+A concern of 90% is what makes the existing server send an email at once. After a crash,
+`app_unlock_ended` MUST be recorded late but with the real times: `recorded until` is the last time
+monitoring was known to work, and everything after it is a gap.
+
+## AP-10 Coverage overview
+
+A partner MUST be able to see gaps without reading the log. The person MUST see the same overview
+for their own devices.
+
+- The web app's report MUST show one row per day and device, for the chosen day or week (WEB-046).
+- Each row MUST tell these states apart: locked, recorded, opened with a code, unmonitored after a
+  failure, protection off, and no data.
+- States MUST NOT differ by color alone.
+- Above the rows it MUST say how many gaps there were and how long they lasted in total.
+- Below the rows it MUST list each gap with its time, length and reason.
+- "No data" MUST be counted separately from gaps, because the phone may only have been off.
+- The wording MUST NOT suggest that a gap means something happened.
+- It MUST say that it covers protected apps only. Other apps are monitored only while a recording
+  runs.
+- It MUST be worked out in the browser after decryption (WEB-016).
+
+## AP-11 Pausing, signing out and removing Virtue
+
+- Pausing monitoring (CLIENT-011) MUST end a recording and lock protected apps. Resuming MUST NOT
+  unlock them.
+- Signing out MUST turn protection off after a confirmation that says so, and MUST report it as
+  AP-08 does.
+- A help page MUST explain how to turn protection off before uninstalling, and what to do when apps
+  stay locked after it.
+
+## AP-12 Capture and the core
+
+- During a recording, the app's own process MUST take screenshots at the core's usual random times
+  (CORE-003), with the usual scoring, redaction and upload.
+- The app and the Safari extension MUST NOT both take screenshots at the same time. The recording
+  MUST win. When it ends, the extension MUST take over again.
+- Both MUST keep using one shared state file with its lock (CORE-016).
+
+## Open questions
+
+1. Should a code unlock have a concern above 0%, so that it counts in the report's summary (WEB-047)?
+2. Should an email wait a few minutes and combine several changes, so that editing three settings
+   doesn't send three?
+3. Should loosening take effect after a delay, such as one hour? The draft says at once, to match
+   "Virtue reports; the person and their partners decide".
+4. Should the coverage overview later cover the other platforms, using missed and skipped
+   screenshots?
+5. What happens to the daily limit when the person changes the phone's clock or time zone?
