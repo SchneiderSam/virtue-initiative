@@ -10,7 +10,7 @@ open without monitoring.
 | Read this                           | For                                                            |
 | ----------------------------------- | -------------------------------------------------------------- |
 | [Click dummy](prototype/index.html) | The behavior, clickable. Open the file in a browser.           |
-| [Draft spec](SPEC-DRAFT.md)         | The same behavior as rules, with draft IDs `AP-01` to `AP-13`. |
+| [Draft spec](SPEC-DRAFT.md)         | The same behavior as rules, with draft IDs `AP-01` to `AP-14`. |
 | This page                           | Why, what must be proven first, and in what order to build it. |
 
 The bar at the top of the click dummy switches between the person's iPhone (Me) and what their
@@ -66,6 +66,11 @@ coverage overview only. They send no email and don't count as a risk in the repo
   text field and only the app can show the recording picker. Apple offers
   [a response that opens the app](https://developer.apple.com/documentation/managedsettings/shieldactionresponse/openparentalcontrolsapp)
   from iOS 26.5.
+- After the unlock, Virtue opens the locked app again. iOS gives Virtue no name for it, and the extension
+  that sees the name
+  [may not pass it on](https://developer.apple.com/documentation/managedsettingsui/shieldconfigurationdatasource).
+  So the person says once which app it is, from a list of well-known apps that can be opened by a link.
+  The list needs upkeep, so start with a few apps.
 - One unlock opens all protected apps, because the recording covers the whole screen.
 - Use ScreenCaptureKit, not ReplayKit, so the feature needs iOS 27. Safari monitoring keeps working
   on every version it supports today.
@@ -115,7 +120,8 @@ Mac with Xcode 27. The simulator is not enough.
 | 9   | Does a chosen category also lock an app from it that is installed later?                                     | Known. The draft assumes it does                                    |
 | 10  | Can a code unlock end on the minute, also after less than 15 minutes?                                        | Yes, or the shortest code unlock becomes 15 minutes                 |
 | 11  | Do always locked apps stay locked while the other apps are unlocked?                                         | Yes, or leave always locked apps out                                |
-| 12  | Can the lock screen open Virtue right on the recording picker or the code, and how does the person get back? | Yes, or both buttons open Virtue's Home                             |
+| 12  | Can the lock screen open Virtue right on the recording picker or the code?                                   | Yes, or both buttons open Virtue's Home                             |
+| 13  | Can Virtue match the locked app to the person's choice every time and open it, and does the recording go on? | Yes, or the person goes back on their own                           |
 
 For 10, iOS refuses a monitoring schedule
 [shorter than 15 minutes](https://developer.apple.com/documentation/deviceactivity/deviceactivitycenter/monitoringerror/intervaltooshort).

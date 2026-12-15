@@ -77,8 +77,7 @@ available. The code MUST stop being available when the next recording starts.
 
 - "Start Recording" MUST open Virtue with Apple's content picker already showing (AP-05). "Use a Code"
   MUST open Virtue on the code screen (AP-07). The lock screen itself can do neither.
-- After an unlock that began on the lock screen, Virtue MUST say that the person can go back to the app.
-  It MUST NOT promise to open the app for them.
+- After an unlock that began on the lock screen, Virtue MUST lead back to the app (AP-14).
 - When Virtue can't tell whether monitoring works, protected apps MUST be locked.
 
 ## AP-05 Unlocking by recording
@@ -230,6 +229,22 @@ for their own devices.
   the apps.
 - A hint that applies only in some cases, such as the one about categories, MUST show only then.
 - Except on Home (AP-04), existing texts MUST stay as they are, unless this feature makes them wrong.
+
+## AP-14 Going back to the app
+
+iOS gives Virtue only an anonymous token for a locked app, so Virtue can't know which app to open.
+
+- After the first unlock that began on the lock screen of an app chosen by itself, Virtue MUST show that
+  app's icon and ask once which app it is. The person MUST choose from a list of well-known apps that
+  Virtue can open, and MUST be able to skip this.
+- From then on, Virtue MUST open that app as soon as protected apps are unlocked, by recording (AP-05) or
+  by code (AP-07). It MUST NOT open it when the unlock failed or began in Virtue itself.
+- When Virtue doesn't know the app, or can't open it, Virtue MUST stay open and say that the person can go
+  back to it. This is always so for an app locked only through its category, because iOS then names the
+  category and not the app.
+- The person MUST be able to change or remove the choice in App Protection. Changing it MUST NOT email
+  partners, because it doesn't loosen protection.
+- The choice MUST stay on the device. It MUST NOT be uploaded, logged or shown to partners.
 
 ## Open questions
 

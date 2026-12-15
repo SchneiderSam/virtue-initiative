@@ -1646,6 +1646,8 @@
         'confirm',
         'unlock',
         'picker',
+        'link',
+        'reopen',
         'code',
         'pause',
       ];
@@ -1669,6 +1671,8 @@
         'AP-11': 'Pausing ends a recording and locks the apps. Resuming does not open them.',
         'AP-13':
           'Status first. Explanations are one tap away, but consequences show before the tap.',
+        'AP-14':
+          'After an unlock from the lock screen, Virtue opens the app again. The person first says once which app it is.',
         'AP-12': 'Screenshots are taken at the usual random times while recording.',
       };
       const SCREEN_RULES = {
@@ -1684,6 +1688,8 @@
         unlock: ['AP-03', 'AP-05', 'AP-07', 'AP-11', 'AP-13'],
         pause: ['AP-11'],
         picker: ['AP-05'],
+        link: ['AP-14'],
+        reopen: ['AP-14'],
         code: ['AP-07', 'AP-09', 'AP-13'],
         app: ['AP-05', 'AP-06', 'AP-12'],
       };
@@ -1758,7 +1764,9 @@
         used: 0,
         backup: false,
         failNext: false,
-        fromLock: false, // came from the lock screen, so say that the way back is free
+        fromLock: false, // came from the lock screen, so lead back to the app
+        links: {}, // which app Virtue opens again, as the person told it
+        asked: new Set(),
         screen: 'home',
         app: null,
         code: '',
@@ -1797,6 +1805,8 @@
       const PARENT = {
         app: 'shield',
         picker: 'unlock',
+        link: 'unlock',
+        reopen: 'settings',
         pause: 'unlock',
         menu: 'unlock',
         safari: 'unlock',
@@ -1945,6 +1955,14 @@
         }
       }
 
+      // Virtue gets no name for a locked app, so the person says once which app it is (AP-14).
+      // For an app locked through its category, iOS names only the category.
+      function goBack() {
+        if (!S.fromLock) return;
+        if (S.links[S.app]) DO.open(S.links[S.app]);
+        else if (S.unlockable.apps.has(S.app) && !S.asked.has(S.app)) S.screen = 'link';
+      }
+
       const DO = {
         home: () => ((S.fromLock = false), (S.screen = 'home')),
         safari: () => (S.screen = 'safari'),
@@ -2041,6 +2059,18 @@
           (S.fromLock = false),
           (S.screen = isLocked(app) ? 'shield' : 'app')
         ),
+        link: (app) => {
+          S.links[S.app] = app;
+          if (S.fromLock) DO.open(app);
+          else S.screen = 'reopen';
+        },
+        skipLink: () => {
+          delete S.links[S.app];
+          S.asked.add(S.app);
+          S.screen = S.fromLock ? 'unlock' : 'reopen';
+        },
+        linkApp: (app) => ((S.app = app), (S.fromLock = false), (S.screen = 'link')),
+        reopen: () => (S.screen = 'reopen'),
         lockRecord: () => (DO.picker(), (S.fromLock = true)),
         lockCode: () => (DO.code(), (S.message = ''), (S.fromLock = true)),
         picker: () => ((S.message = ''), (S.screen = 'picker')),
@@ -2061,6 +2091,7 @@
           S.message = '';
           setMode('recording');
           log('A recording started and protected apps were opened.');
+          goBack();
         },
         stop: () => ((S.fromLock = false), stopRecording(true)),
         code: () => (newCode(), (S.banner = ''), (S.screen = 'code')),
@@ -2072,6 +2103,7 @@
             'Gap',
           );
           S.screen = 'unlock';
+          goBack();
         },
         confirm: () => {
           S.pending.apply();
@@ -2318,6 +2350,34 @@
           <div class="cell still-cell"><span class="grow">Last Report</span><span class="value">2 minutes ago</span></div></div>
           <div class="list" style="margin-top: 26px"><button class="cell" data-do="existing"><span class="grow">Check Extension</span><span class="chev">${icon('chev', 16)}</span></button></div></div>`;
 
+      const singles = () => [...S.unlockable.apps].filter(isUnlockable);
+
+      function linkSheet() {
+        const row = (app) =>
+          `<button class="cell" data-do="link" data-arg="${app}"><span class="grow">${app}</span>${S.links[S.app] === app ? `<span class="value">${icon('check', 20, 2.8)}</span>` : ''}</button>`;
+        return sheet(
+          S.fromLock ? virtueHome() : settings(),
+          `${sheetHead('Open Again', S.fromLock ? 'skipLink' : 'reopen')}<div class="middle">${tile(S.app)}<h3>Which App Is This?</h3>
+          <p>Virtue can't read its name. Choose it once, and Virtue opens it after each unlock.</p></div>
+          <div class="list">${APPS.map(row).join('')}</div>
+          <div class="stack">${cta(S.fromLock ? 'Not Now' : "Don't Open Again", 'skipLink')}</div>`,
+          'tall',
+        );
+      }
+
+      const reopenSheet = () =>
+        sheet(
+          settings(),
+          `${sheetHead('Open Again', 'settings')}
+          <div class="list">${singles()
+            .map(
+              (app) =>
+                `<button class="cell" data-do="linkApp" data-arg="${app}">${tile(app, 'row')}<span class="grow">${app}</span><span class="value">${S.links[app] || 'Off'}<span class="chev">${icon('chev', 16)}</span></span></button>`,
+            )
+            .join('')}</div>
+          ${S.unlockable.categories.size ? '<p class="foot">Apps locked through a category can\'t be opened again by Virtue.</p>' : ''}`,
+        );
+
       function settings() {
         const on = S.mode !== 'off';
         const about = 'Protected apps stay locked unless Virtue is monitoring your screen.';
@@ -2343,7 +2403,7 @@
           ${S.mode === 'code-gap' ? `<p class="foot">Your apps are open without monitoring until ${time(S.until)}.</p>` : ''}
           ${
             on
-              ? `<div class="head">Locked Apps ${info('lists', 'About locked apps')}</div><div class="list">${appRow('unlockable', 'Can Be Unlocked')}${appRow('always', 'Always Locked')}</div>
+              ? `<div class="head">Locked Apps ${info('lists', 'About locked apps')}</div><div class="list">${appRow('unlockable', 'Can Be Unlocked')}${appRow('always', 'Always Locked')}${S.unlockable.apps.size ? `<button class="cell" data-do="reopen"><span class="grow">Open Again After Unlock</span><span class="value">${count(singles().filter((app) => S.links[app]).length, 'app')}<span class="chev">${icon('chev', 16)}</span></span></button>` : ''}</div>
                 ${S.info.has('lists') ? '<p class="foot">A recording or a code opens the apps that can be unlocked. Always locked apps stay locked, even while you record. An app in both lists stays locked.</p>' : ''}
                 <div class="head">Level ${info('levels', 'About the levels')}</div><div class="list" role="radiogroup" aria-label="Level">${levels}</div>
                 ${S.info.has('levels') ? `<p class="foot">${about} Your partners get an email when you loosen protection.</p>` : ''}${code}`
@@ -2438,6 +2498,8 @@
           <p>${S.pending.text.replace(/ (was|were) /g, ' will be ')} Your partners will get an email.</p>
           <div class="stack">${cta(S.pending.action, 'confirm', S.pending.action === 'Turn Off' ? 'red' : 'main')}${cta('Cancel', 'cancel')}</div></div></div>`,
         shield: lockScreen,
+        link: linkSheet,
+        reopen: reopenSheet,
         unlock: virtueHome,
         safari: safariScreen,
         picker: () =>
@@ -2477,6 +2539,8 @@
             : 'This is the same website on a computer. Switch to Me to use the phone.';
         if (S.screen === 'picker')
           return `${S.fromLock ? 'iOS opened Virtue, because only the app can ask for a recording. ' : ''}This sheet stands for Apple's own picker. iOS decides how it really looks.`;
+        if (S.screen === 'link')
+          return 'iOS can show the icon here, but it does not tell Virtue which app it is.';
         if (S.screen === 'apps')
           return "This sheet stands for Apple's own app picker. iOS decides how it really looks.";
         if (S.screen === 'app' && isUnlockable(S.app) && ['code-gap', 'crashed'].includes(S.mode))
