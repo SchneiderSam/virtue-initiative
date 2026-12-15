@@ -87,9 +87,12 @@ available. The code MUST stop being available when the next recording starts.
 
 ## AP-07 Unlocking with a code
 
-- The code MUST be random, new for each attempt, and 32 characters long. It MUST NOT contain
-  characters that are easily confused, such as `0` and `O`.
-- Pasting MUST NOT be possible. Spaces MUST be ignored.
+- The code MUST be random and new for each attempt. It MUST NOT contain characters that are easily
+  confused, such as `0` and `O`.
+- The person MUST choose its length by typing a number, from 5 to 200 characters, 32 by default.
+- The code MUST be shown as one unbroken string, without groups or spaces. It MAY wrap at the edge of
+  the screen. All of it and all of the typed text MUST be readable, also at 200 characters.
+- Pasting MUST NOT be possible. Spaces and line breaks MUST be ignored.
 - Before the person starts, the screen MUST say how long the apps will be open, how many code unlocks
   are left today, and that partners will see it.
 - The person MUST choose how long a code unlock lasts, from 1 to 60 minutes in steps of one minute, 15
@@ -105,6 +108,7 @@ Every change MUST take effect at once. No partner approval is needed.
 | -------------------------------- | ------------------------ |
 | A less strict level              | A stricter level         |
 | A chosen app or category removed | An app or category added |
+| A shorter code                   | A longer code            |
 | Longer code unlocks              | Shorter code unlocks     |
 | More code unlocks per day        | Fewer code unlocks       |
 | Protection turned off            | Protection turned on     |

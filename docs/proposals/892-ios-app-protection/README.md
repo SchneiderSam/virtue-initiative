@@ -55,7 +55,7 @@ coverage overview only. They send no email and don't count as a risk in the repo
   both. [Apple's picker](https://developer.apple.com/documentation/familycontrols/familyactivitypicker)
   offers both. "Everything except allowed apps" is left out.
 - The person can also keep some apps always locked. Neither a recording nor a code opens those. Two
-  [named settings stores](<https://developer.apple.com/documentation/managedsettings/managedsettingsstore/init(named:)>)
+  [named settings stores](https://developer.apple.com/documentation/managedsettings/managedsettingsstore)
   (iOS 16 and later) should keep the two choices apart.
 - One unlock opens all protected apps, because the recording covers the whole screen.
 - Use ScreenCaptureKit, not ReplayKit, so the feature needs iOS 27. Safari monitoring keeps working

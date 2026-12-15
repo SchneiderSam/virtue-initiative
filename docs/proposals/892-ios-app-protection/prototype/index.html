@@ -790,8 +790,9 @@
         padding: 16px 8px;
         border-radius: 22px;
         background: var(--surface);
+        overflow-wrap: anywhere;
         font:
-          600 21px/1.6 ui-monospace,
+          600 19px/1.5 ui-monospace,
           'SF Mono',
           Menlo,
           Consolas,
@@ -800,8 +801,10 @@
         -webkit-user-select: none;
         user-select: none;
       }
-      .phone input[type='text'] {
+      .phone :is(textarea, input[type='text']) {
+        display: block;
         width: 100%;
+        resize: none;
         min-height: 52px;
         padding: 10px 18px;
         border: 0;
@@ -1617,12 +1620,15 @@
       const GAPS = ['code-gap', 'crashed', 'off'];
       const LEASE = 15;
       const MAX_MINUTES = 60;
+      const CODE_MIN = 5;
+      const CODE_MAX = 200;
       const ROW = 44;
       const COLLECT = 5;
       const VIRTUE = [
         'menu',
         'apps',
         'duration',
+        'codeLength',
         'settings',
         'confirm',
         'unlock',
@@ -1640,7 +1646,8 @@
         'AP-05': 'Apps open only after one frame was received and scored.',
         'AP-06':
           'A stopped recording locks at once. After a crash, the lock returns in 15 minutes.',
-        'AP-07': 'The code is new each time, cannot be pasted, and has a daily limit.',
+        'AP-07':
+          'The code is new each time, cannot be pasted, and has a daily limit. The person sets its length.',
         'AP-08':
           'Loosening a setting works at once. Changes are combined into one email, sent after 5 minutes or when the person leaves Virtue.',
         'AP-09': 'A code unlock is not a risk. It shows in the log and the overview only.',
@@ -1656,6 +1663,7 @@
         confirm: ['AP-08'],
         apps: ['AP-02', 'AP-08'],
         duration: ['AP-07', 'AP-08'],
+        codeLength: ['AP-07', 'AP-08'],
         menu: ['AP-01'],
         shield: ['AP-04'],
         unlock: ['AP-03', 'AP-05', 'AP-07', 'AP-11', 'AP-13'],
@@ -1729,6 +1737,8 @@
         level: 'strict',
         minutes: 15,
         duration: 15,
+        codeLength: 32,
+        lengthText: '',
         limit: 2,
         used: 0,
         backup: false,
@@ -1774,6 +1784,7 @@
         menu: 'unlock',
         apps: 'settings',
         duration: 'settings',
+        codeLength: 'settings',
         confirm: 'settings',
       };
       const PARTNER_RULES = {
@@ -1895,10 +1906,8 @@
 
       function newCode() {
         const chars = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-        const random = crypto.getRandomValues(new Uint32Array(32));
-        S.code = Array.from(random, (n) => chars[n % chars.length])
-          .join('')
-          .replace(/(.{4})(?=.)/g, '$1 ');
+        const random = crypto.getRandomValues(new Uint32Array(S.codeLength));
+        S.code = Array.from(random, (n) => chars[n % chars.length]).join('');
       }
 
       const plain = (text) => text.replace(/\s/g, '');
@@ -1929,6 +1938,27 @@
           S.screen = 'apps';
         },
         duration: () => ((S.duration = S.minutes), (S.screen = 'duration')),
+        codeLength: () => {
+          S.message = '';
+          S.lengthText = String(S.codeLength);
+          S.screen = 'codeLength';
+        },
+        saveLength: () => {
+          S.lengthText = $('lengthField').value.trim();
+          const value = Number(S.lengthText);
+          if (!/^\d+$/.test(S.lengthText) || value < CODE_MIN || value > CODE_MAX) {
+            S.message = `Enter a number from ${CODE_MIN} to ${CODE_MAX}.`;
+            return;
+          }
+          S.message = '';
+          S.screen = 'settings';
+          if (value === S.codeLength) return;
+          change(
+            `The code length was changed from ${S.codeLength} to ${value} characters.`,
+            value < S.codeLength,
+            () => (S.codeLength = value),
+          );
+        },
         turn: (value) => {
           $('wheel').scrollTo({ top: (value - 1) * ROW, behavior: 'smooth' });
           return false;
@@ -2240,7 +2270,7 @@
         const code =
           S.level === 'strict'
             ? ''
-            : `<div class="head">Code</div><div class="list"><button class="cell" data-do="duration"><span class="grow">Opens Apps For</span><span class="value">${S.minutes} min<span class="chev">${icon('chev', 16)}</span></span></button>${picker('limit', 'Codes per Day', [1, 2, 3, 4, 5], S.limit, '')}</div>`;
+            : `<div class="head">Code</div><div class="list"><button class="cell" data-do="duration"><span class="grow">Opens Apps For</span><span class="value">${S.minutes} min<span class="chev">${icon('chev', 16)}</span></span></button><button class="cell" data-do="codeLength"><span class="grow">Code Length</span><span class="value">${S.codeLength}<span class="chev">${icon('chev', 16)}</span></span></button>${picker('limit', 'Codes per Day', [1, 2, 3, 4, 5], S.limit, '')}</div>`;
         return `<div class="nav">${round('back', 'unlock', 'Back')}<h3 class="isnew">App Protection</h3></div><div class="scroll">
           <div class="list"><label class="cell"><span class="grow">App Protection</span><input type="checkbox" role="switch" data-change="power" ${on ? 'checked' : ''}></label></div>
           ${on ? '' : `<p class="foot">${about}</p>`}
@@ -2311,6 +2341,13 @@
               (_, i) => `<div data-do="turn" data-arg="${i + 1}">${i + 1} min</div>`,
             ).join('')}</div></div>`,
           ),
+        codeLength: () =>
+          sheet(
+            settings(),
+            `${sheetHead('Code Length', 'settings', round('check', 'saveLength', 'Done', 'done'))}
+            <input type="text" inputmode="numeric" id="lengthField" aria-label="Number of characters" value="${S.lengthText}" autocomplete="off">
+            ${S.message ? `<p class="hint error" role="alert">${S.message}</p>` : `<p class="hint">${CODE_MIN} to ${CODE_MAX} characters</p>`}`,
+          ),
         confirm: () =>
           `<div class="layer" inert>${settings()}</div><div class="veil"><div class="alert glass" role="alertdialog" aria-modal="true"><h3>${S.pending.title}</h3>
           <p>${S.pending.text.replace(/ (was|were) /g, ' will be ')} Your partners will get an email.</p>
@@ -2331,8 +2368,8 @@
           sheet(
             virtueHome(),
             `${sheetHead('Use a Code', 'unlock')}<p class="hint">Type this code. Pasting doesn't work.</p>
-            <div class="code">${S.code.slice(0, 19)}<br>${S.code.slice(20)}</div>
-            <input type="text" id="typed" aria-label="Code" placeholder="Code" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <div class="code">${S.code}</div>
+            <textarea id="typed" aria-label="Code" placeholder="Code" rows="${Math.ceil(S.codeLength / 26)}" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
             <p class="hint">Your apps open without monitoring. Your partners will see this. You have ${count(S.limit - S.used, 'code')} left today.</p>
             <button id="submit" class="cta main" data-do="submit" disabled>Open for ${count(S.minutes, 'Minute')}</button>`,
             'tall',
