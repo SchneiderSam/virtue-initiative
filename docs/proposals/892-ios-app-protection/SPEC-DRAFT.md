@@ -6,7 +6,7 @@ move to the real specs and get real IDs there.
 
 **Terms**
 
-- **Protected app:** an app the person chose to lock.
+- **Protected app:** an app the person chose to lock, either by itself or through its category.
 - **Temporary unlock:** a period with an end time in which all protected apps are open.
 - **Recorded unlock:** a temporary unlock kept alive by a working screen recording.
 - **Code unlock:** a temporary unlock given for typing a code. Protected apps are not monitored.
@@ -22,9 +22,13 @@ move to the real specs and get real IDs there.
 
 ## AP-02 Protected apps
 
-- The person MUST choose the apps in Apple's app picker. At least one app MUST be chosen.
+- The person MUST choose in Apple's app picker. They MUST be able to choose single apps, whole
+  categories, or both. At least one app or category MUST be chosen.
+- A chosen category MUST protect every app that iOS puts in it, including apps installed later.
+- Websites chosen in the picker MUST NOT be locked. Safari is monitored already (CLIENT-032).
 - One temporary unlock MUST open all protected apps.
-- Partners MUST see how many apps are protected, not which ones.
+- Partners MUST see how many apps and categories were chosen, not which ones. Virtue can't read their
+  names.
 
 ## AP-03 Levels
 
@@ -87,7 +91,7 @@ Every change MUST take effect at once. No partner approval is needed.
 | Partners are emailed             | Partners are not emailed |
 | -------------------------------- | ------------------------ |
 | A less strict level              | A stricter level         |
-| A protected app removed          | A protected app added    |
+| A chosen app or category removed | An app or category added |
 | Longer code unlocks              | Shorter code unlocks     |
 | More code unlocks per day        | Fewer code unlocks       |
 | Protection turned off            | Protection turned on     |

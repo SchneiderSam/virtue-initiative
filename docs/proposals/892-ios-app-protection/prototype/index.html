@@ -376,14 +376,20 @@
       .dim .tile {
         filter: saturate(0.35) brightness(0.55);
       }
-      .Social {
+      .Instagram {
         background: linear-gradient(160deg, #f4776b, #b93c7c);
       }
-      .Forum {
+      .X {
+        background: linear-gradient(160deg, #4a4a4f, #1c1c20);
+      }
+      .Reddit {
         background: linear-gradient(160deg, #f3a44a, #d8622b);
       }
-      .Video {
-        background: linear-gradient(160deg, #5f8df0, #3b4bb8);
+      .YouTube {
+        background: linear-gradient(160deg, #ef6a5f, #c22f2f);
+      }
+      .Netflix {
+        background: linear-gradient(160deg, #7a3440, #3a151c);
       }
       .Maps {
         background: linear-gradient(160deg, #62c07f, #2c8a6d);
@@ -526,6 +532,33 @@
         border: 1.5px solid #b5ad97;
         border-radius: 12px;
         color: transparent;
+      }
+      .group {
+        display: flex;
+        align-items: center;
+        padding-right: 6px;
+        font-weight: 600;
+      }
+      .phone .group .round {
+        color: #8f876f;
+      }
+      .group [aria-expanded='true'] svg {
+        rotate: 90deg;
+      }
+      .group ~ .cell::before {
+        content: '';
+        position: absolute;
+        inset: 0 16px auto 52px;
+        border-top: 0.5px solid #cfc6ae;
+      }
+      .phone .group ~ .cell {
+        padding-left: 52px;
+      }
+      .cell input:disabled ~ * {
+        opacity: 0.45;
+      }
+      .sheet .list + .list {
+        margin-top: 10px;
       }
       .cell input:checked ~ .pick {
         border-color: var(--accent);
@@ -1023,7 +1056,12 @@
     </main>
     <script>
       const $ = (id) => document.getElementById(id);
-      const APPS = ['Social', 'Forum', 'Video'];
+      const CATEGORIES = {
+        Social: ['Instagram', 'X', 'Reddit'],
+        Entertainment: ['YouTube', 'Netflix'],
+        Travel: ['Maps'],
+      };
+      const APPS = Object.values(CATEGORIES).flat();
       const LEVELS = {
         strict: ['Strict', 'Open apps only while recording.'],
         backup: ['With backup', 'Use a code if the recording fails or iOS stops it.'],
@@ -1045,7 +1083,8 @@
       const DAY_END = 1439;
       const RULES = {
         'AP-01': 'Protection is off until the person turns it on.',
-        'AP-02': 'One unlock opens all protected apps. Partners see how many, not which.',
+        'AP-02':
+          'The person picks single apps, whole categories, or both. One unlock opens all of them. Partners see how many, not which.',
         'AP-03': 'Three levels decide whether a code can be used. Strict is the default.',
         'AP-04': 'Protected apps are locked unless a temporary unlock is running.',
         'AP-05': 'Apps open only after one frame was received and scored.',
@@ -1126,7 +1165,8 @@
         since: 0,
         until: null,
         segs: [],
-        apps: new Set(APPS),
+        apps: new Set(['Instagram', 'X']),
+        categories: new Set(),
         level: 'strict',
         minutes: 15,
         limit: 2,
@@ -1144,7 +1184,8 @@
         waiting: [],
         sendAt: null,
         mails: [],
-        draft: new Set(),
+        draft: null,
+        expanded: new Set(),
       });
       const S = initial();
       const reset = () => Object.assign(S, initial(), { role: S.role, view: S.view });
@@ -1208,7 +1249,17 @@
         m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
       const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
       const isOpen = () => ['recording', 'code-gap', 'crashed'].includes(S.mode);
-      const isLocked = (app) => S.apps.has(app) && S.mode === 'locked';
+      const inCategory = (app, categories) =>
+        [...categories].some((category) => CATEGORIES[category].includes(app));
+      const isProtected = (app) => S.apps.has(app) || inCategory(app, S.categories);
+      const isLocked = (app) => isProtected(app) && S.mode === 'locked';
+      const amount = (apps, categories) =>
+        [
+          categories && `${categories} ${categories === 1 ? 'category' : 'categories'}`,
+          apps && count(apps, 'app'),
+        ]
+          .filter(Boolean)
+          .join(' and ');
       const log = (text, tag = '') => S.log.unshift({ at: S.now, text, tag });
 
       function setMode(mode, until = null) {
@@ -1293,24 +1344,35 @@
         home: () => (S.screen = 'home'),
         settings: () => ((S.message = ''), (S.screen = 'settings')),
         menu: () => (S.screen = 'menu'),
-        apps: () => ((S.draft = new Set(S.apps)), (S.screen = 'apps')),
+        apps: () => {
+          S.draft = { apps: new Set(S.apps), categories: new Set(S.categories) };
+          S.expanded = new Set(
+            Object.keys(CATEGORIES).filter((c) => CATEGORIES[c].some((app) => S.apps.has(app))),
+          );
+          S.message = '';
+          S.screen = 'apps';
+        },
+        expand: (category) => {
+          if (!S.expanded.delete(category)) S.expanded.add(category);
+        },
         saveApps: () => {
-          const draft = S.draft;
-          const added = [...draft].filter((a) => !S.apps.has(a)).length;
-          const removed = [...S.apps].filter((a) => !draft.has(a)).length;
-          if (!draft.size) {
-            S.message = 'Choose at least one app, or turn App Protection off.';
+          const { apps, categories } = S.draft;
+          const missing = (from, to) => [...from].filter((item) => !to.has(item)).length;
+          const added = amount(missing(apps, S.apps), missing(categories, S.categories));
+          const removed = amount(missing(S.apps, apps), missing(S.categories, categories));
+          if (!apps.size && !categories.size) {
+            S.message = 'Choose at least one app or category, or turn App Protection off.';
             return;
           }
           S.screen = 'settings';
           if (!added && !removed) return;
           const parts = [];
-          if (removed) parts.push(`${count(removed, 'app')} removed`);
-          if (added) parts.push(`${count(added, 'app')} added`);
+          if (removed) parts.push(`${removed} removed`);
+          if (added) parts.push(`${added} added`);
           change(
-            `The protected apps were changed: ${parts.join(', ')}, ${draft.size} protected now.`,
-            removed > 0,
-            () => (S.apps = draft),
+            `The protected apps were changed: ${parts.join(', ')}. Protected now: ${amount(apps.size, categories.size)}.`,
+            removed !== '',
+            () => Object.assign(S, { apps, categories }),
           );
         },
         unlock: () => ((S.banner = ''), (S.message = ''), (S.screen = 'unlock')),
@@ -1387,7 +1449,7 @@
         role: (role) => (S.role = role),
         view: (view) => {
           if (S.role === 'partner') S.view = view;
-          else if (view === 'shield') DO.open([...S.apps][0]);
+          else if (view === 'shield') DO.open(APPS.find(isProtected));
           else DO[view]();
         },
         reset,
@@ -1400,7 +1462,8 @@
             RANK.indexOf(value) > RANK.indexOf(S.level),
             () => (S.level = value),
           ),
-        draft: (value, on) => (on ? S.draft.add(value) : S.draft.delete(value)),
+        app: (value, on) => S.draft.apps[on ? 'add' : 'delete'](value),
+        category: (value, on) => S.draft.categories[on ? 'add' : 'delete'](value),
         power: () => DO.power(),
         minutes: (value) =>
           change(
@@ -1435,10 +1498,14 @@
         screen:
           '<rect x="6.5" y="3" width="11" height="18" rx="2.6"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/>',
         hourglass: '<path d="M7 4h10M7 20h10M8 4c0 5 8 6 8 8s-8 3-8 8M16 4c0 5-8 6-8 8s8 3 8 8"/>',
-        Social:
-          '<path d="M12 19S4.5 14.5 4.5 9.3A4 4 0 0112 7.4a4 4 0 017.5 1.9C19.5 14.5 12 19 12 19z" fill="currentColor"/>',
-        Forum: '<path d="M5 6h14v9.5h-7L8 19v-3.5H5z" fill="currentColor"/>',
-        Video: '<path d="M8.5 6v12l10-6z" fill="currentColor"/>',
+        // Neutral drawings, not the apps' logos.
+        Instagram:
+          '<path d="M4 8h4l1.500-2.500h5L16 8h4v10.500H4z" fill="currentColor"/><circle cx="12" cy="13" r="2.800" fill="#c94f76" stroke="none"/>',
+        X: '<path d="M5 6h14v9.5h-7L8 19v-3.5H5z" fill="currentColor"/>',
+        Reddit: '<path d="M5 7h14M5 12h14M5 17h8"/>',
+        YouTube: '<path d="M8.5 6v12l10-6z" fill="currentColor"/>',
+        Netflix:
+          '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8.500 6v12M15.500 6v12"/>',
         Maps: '<path d="M12 20s-6-5.5-6-10a6 6 0 0112 0c0 4.5-6 10-6 10z" fill="currentColor"/><circle cx="12" cy="10" r="2" fill="#2c8a6d" stroke="none"/>',
       };
       const STATUS = `<svg width="18" height="17" viewBox="0 0 18 12" fill="currentColor"><rect y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" width="3" height="12" rx="1"/></svg>
@@ -1541,16 +1608,28 @@
           <p class="foot">Protected apps stay locked unless Virtue is monitoring your screen.</p>
           ${
             on
-              ? `<div class="head">Apps</div><div class="list"><button class="cell" data-do="apps"><span class="grow">Protected Apps</span><span class="value">${S.apps.size}<span class="chev">${icon('chev', 16)}</span></span></button></div>
+              ? `<div class="head">Apps</div><div class="list"><button class="cell" data-do="apps"><span class="grow">Protected Apps</span><span class="value">${amount(S.apps.size, S.categories.size)}<span class="chev">${icon('chev', 16)}</span></span></button></div>
                 <div class="head">Level</div><div class="list" role="radiogroup" aria-label="Level">${levels}</div>${code}
                 <p class="foot">Your partners get an email when you loosen protection.</p>`
               : ''
           }</div>`;
       }
 
+      function categoryList([category, apps]) {
+        const whole = S.draft.categories.has(category);
+        const expanded = S.expanded.has(category);
+        const row = (kind, name, on, off = false) =>
+          `<label class="cell"><input type="checkbox" data-change="${kind}" value="${name}" ${on ? 'checked' : ''} ${off ? 'disabled' : ''}><span class="pick">${icon('check', 14, 3.4)}</span>${kind === 'app' ? tile(name, 'row') : ''}<span class="grow">${name}</span></label>`;
+        return `<div class="list"><div class="group">${row('category', category, whole)}<button class="round" data-do="expand" data-arg="${category}" aria-expanded="${expanded}" aria-label="Apps in ${category}">${icon('chev', 16)}</button></div>${
+          expanded
+            ? apps.map((app) => row('app', app, whole || S.draft.apps.has(app), whole)).join('')
+            : ''
+        }</div>`;
+      }
+
       const SCREENS = {
         home: () =>
-          `<div class="layer wall"><div class="scroll"><div class="icons">${[...APPS, 'Maps'].map(appIcon).join('')}</div></div><div class="dock glass">${appIcon('Virtue')}</div></div>`,
+          `<div class="layer wall"><div class="scroll"><div class="icons">${APPS.map(appIcon).join('')}</div></div><div class="dock glass">${appIcon('Virtue')}</div></div>`,
         menu: () => `<div class="nav">${round('back', 'unlock', 'Back')}<h3>Menu</h3></div><div class="scroll">
           <div class="list"><button class="cell" data-do="settings"><span class="grow">App Protection</span><span class="chev">${icon('chev', 16)}</span></button>
           ${['Setup Steps', 'Status Details', 'What Virtue Monitors'].map((row) => `<div class="cell still">${row}</div>`).join('')}</div>
@@ -1560,10 +1639,8 @@
           sheet(
             settings(),
             `${sheetHead('Choose Apps', 'settings', round('check', 'saveApps', 'Done', 'done'))}
-            <div class="list">${APPS.map(
-              (a) =>
-                `<label class="cell"><input type="checkbox" data-change="draft" value="${a}" ${S.draft.has(a) ? 'checked' : ''}>${tile(a, 'row')}<span class="grow">${a}</span><span class="pick">${icon('check', 14, 3.4)}</span></label>`,
-            ).join('')}</div>
+            ${Object.entries(CATEGORIES).map(categoryList).join('')}
+            <p class="foot">A category also locks apps from it that you install later.</p>
             ${S.message ? `<p class="hint error" role="alert">${S.message}</p>` : ''}`,
             'tall',
           ),
@@ -1611,7 +1688,7 @@
           return "This sheet stands for Apple's own picker. iOS decides how it really looks.";
         if (S.screen === 'apps')
           return "This sheet stands for Apple's own app picker. iOS decides how it really looks.";
-        if (S.screen === 'app' && S.apps.has(S.app) && ['code-gap', 'crashed'].includes(S.mode))
+        if (S.screen === 'app' && isProtected(S.app) && ['code-gap', 'crashed'].includes(S.mode))
           return 'This protected app is open, and Virtue is not monitoring it.';
         if (S.screen === 'code') return 'Type the code on the phone, or let the dummy fill it in.';
         if (S.mode === 'recording')

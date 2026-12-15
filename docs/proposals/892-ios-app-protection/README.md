@@ -45,7 +45,9 @@ coverage overview only. They send no email and don't count as a risk in the repo
   `NavigationStack`), as most of the app already does, and color them with `VirtueBrand`. iOS then
   draws them in its current style. The click dummy imitates that look in HTML. Apple's own pickers
   and the lock screen may look different on a device.
-- Protect selected apps only. "Everything except allowed apps" is left out.
+- Protect selected apps only: single apps such as Instagram, whole categories such as Social, or
+  both. [Apple's picker](https://developer.apple.com/documentation/familycontrols/familyactivitypicker)
+  offers both. "Everything except allowed apps" is left out.
 - One unlock opens all protected apps, because the recording covers the whole screen.
 - Use ScreenCaptureKit, not ReplayKit, so the feature needs iOS 27. Safari monitoring keeps working
   on every version it supports today.
@@ -89,6 +91,7 @@ Mac with Xcode 27. The simulator is not enough.
 | 6   | How much battery does a day of recording use?                                               | Measured, then decided with the maintainers                         |
 | 7   | Does a still screen deliver no frames, and can that be told apart from a dead stream?       | Yes, otherwise reading would lock the app                           |
 | 8   | Are the names of chosen apps hidden from Virtue?                                            | Known. The draft assumes they are                                   |
+| 9   | Does a chosen category also lock an app from it that is installed later?                    | Known. The draft assumes it does                                    |
 
 If 1 or 2 fails, drop the lock and propose screen recording alone.
 
