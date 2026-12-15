@@ -54,6 +54,9 @@ coverage overview only. They send no email and don't count as a risk in the repo
 - Protect selected apps only: single apps such as Instagram, whole categories such as Social, or
   both. [Apple's picker](https://developer.apple.com/documentation/familycontrols/familyactivitypicker)
   offers both. "Everything except allowed apps" is left out.
+- The person can also keep some apps always locked. Neither a recording nor a code opens those. Two
+  [named settings stores](<https://developer.apple.com/documentation/managedsettings/managedsettingsstore/init(named:)>)
+  (iOS 16 and later) should keep the two choices apart.
 - One unlock opens all protected apps, because the recording covers the whole screen.
 - Use ScreenCaptureKit, not ReplayKit, so the feature needs iOS 27. Safari monitoring keeps working
   on every version it supports today.
@@ -82,6 +85,9 @@ code is written.**
   5 minutes (CORE-003).
 - **Maintenance:** A second capture source on iOS, two new Apple frameworks and one new extension.
 
+Always locked apps go further than that, because they block without any monitoring. The maintainers
+may accept one and not the other, so this part is separate and can be left out.
+
 ## Phase 1: prove it on a device
 
 Build a throwaway app, outside this repo, that locks one app. It needs an iPhone with iOS 27 and a
@@ -99,6 +105,7 @@ Mac with Xcode 27. The simulator is not enough.
 | 8   | Are the names of chosen apps hidden from Virtue?                                            | Known. The draft assumes they are                                   |
 | 9   | Does a chosen category also lock an app from it that is installed later?                    | Known. The draft assumes it does                                    |
 | 10  | Can a code unlock end on the minute, also after less than 15 minutes?                       | Yes, or the shortest code unlock becomes 15 minutes                 |
+| 11  | Do always locked apps stay locked while the other apps are unlocked?                        | Yes, or leave always locked apps out                                |
 
 For 10, iOS refuses a monitoring schedule
 [shorter than 15 minutes](https://developer.apple.com/documentation/deviceactivity/deviceactivitycenter/monitoringerror/intervaltooshort).
@@ -126,7 +133,8 @@ Each one updates the real specs first, then adds tests that cite them, then the 
 | 2   | Show recorded and unrecorded time to partners       | `web/SPEC.md`, `batch-format/SPEC.md`   |
 | 3   | Protected apps, Strict level only                   | `client/SPEC.md`, `docs/overview.md`    |
 | 4   | Code unlock, the other two levels, partner emails   | `client/SPEC.md`, `client/core/SPEC.md` |
-| 5   | Help pages and the roadmap entry                    | None                                    |
+| 5   | Always locked apps                                  | `client/SPEC.md`, `docs/overview.md`    |
+| 6   | Help pages and the roadmap entry                    | None                                    |
 
 The first pull request is useful alone and needs no exception to the project goals. The partner
 overview comes before the code unlock, so there is never a release with gaps that partners can't

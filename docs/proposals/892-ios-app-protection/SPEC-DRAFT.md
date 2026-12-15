@@ -6,7 +6,10 @@ move to the real specs and get real IDs there.
 
 **Terms**
 
-- **Protected app:** an app the person chose to lock, either by itself or through its category.
+- **Protected app:** an app the person chose to lock until it is unlocked, either by itself or through
+  its category.
+- **Always locked app:** an app the person chose, in the same way, to keep locked. No temporary unlock
+  opens it.
 - **Temporary unlock:** a period with an end time in which all protected apps are open.
 - **Recorded unlock:** a temporary unlock kept alive by a working screen recording.
 - **Code unlock:** a temporary unlock given for typing a code. Protected apps are not monitored.
@@ -23,11 +26,18 @@ move to the real specs and get real IDs there.
 ## AP-02 Protected apps
 
 - The person MUST choose in Apple's app picker. They MUST be able to choose single apps, whole
-  categories, or both. At least one app or category MUST be chosen.
+  categories, or both.
+- There MUST be two separate choices: apps that can be unlocked (protected apps) and always locked
+  apps. Each MAY be empty, but not both.
+- Always locked apps MUST stay locked for as long as protection is on, whatever the level, and also
+  during a recording or a code unlock. An app in both choices MUST stay locked.
+- The lock screen of an always locked app MUST say that the person chose this, and MUST NOT offer a way
+  to unlock it.
+- When only always locked apps are chosen, Virtue MUST NOT offer a recording or a code.
 - A chosen category MUST protect every app that iOS puts in it, including apps installed later.
 - Websites chosen in the picker MUST NOT be locked. Safari is monitored already (CLIENT-032).
 - One temporary unlock MUST open all protected apps.
-- Partners MUST see how many apps and categories were chosen, not which ones. Virtue can't read their
+- Partners MUST see how many apps and categories are in each choice, not which ones. Virtue can't read their
   names.
 
 ## AP-03 Levels
@@ -102,6 +112,8 @@ Every change MUST take effect at once. No partner approval is needed.
 
 - Before a change that emails partners, Virtue MUST say so and ask for confirmation.
 - The person MUST always be able to turn protection off in Virtue, whatever the level.
+- Removing an app from the always locked ones MUST be emailed, even if it can still be unlocked
+  afterwards. Removing a protected app that is always locked as well MUST NOT be emailed.
 - A withdrawn permission MUST be reported the next time Virtue runs, because iOS may not say so
   earlier.
 
@@ -160,9 +172,10 @@ for their own devices.
   available only on hover.
 - "No data" MUST NOT count as a gap, because the phone may only have been off. Its tile MUST have its
   own symbol, and the details MUST give its time and length.
+- Always locked apps MUST NOT cause gaps while protection is on, because they can't be opened.
 - The wording MUST NOT suggest that a gap means something happened.
 - An info button next to the title MUST explain what a gap means and does not mean, what the symbols
-  mean, how many apps are protected, and that other apps are monitored only while a recording runs.
+  mean, how many apps can be unlocked and how many are always locked, and that other apps are monitored only while a recording runs.
 - It MUST be worked out in the browser after decryption (WEB-016).
 
 ## AP-11 Pausing, signing out and removing Virtue

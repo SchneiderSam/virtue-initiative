@@ -1634,7 +1634,7 @@
       const RULES = {
         'AP-01': 'Protection is off until the person turns it on.',
         'AP-02':
-          'The person picks single apps, whole categories, or both. One unlock opens all of them. Partners see how many, not which.',
+          'The person picks single apps, whole categories, or both. Some can be unlocked, others always stay locked. Partners see how many, not which.',
         'AP-03': 'Three levels decide whether a code can be used. Strict is the default.',
         'AP-04': 'Protected apps are locked unless a temporary unlock is running.',
         'AP-05': 'Apps open only after one frame was received and scored.',
@@ -1722,8 +1722,10 @@
         since: 0,
         until: null,
         segs: [],
-        apps: new Set(['Instagram', 'X']),
-        categories: new Set(),
+        // Two separate choices: apps that can be unlocked, and apps that stay locked
+        unlockable: { apps: new Set(['Instagram', 'X']), categories: new Set() },
+        always: { apps: new Set(['Reddit']), categories: new Set() },
+        target: 'unlockable',
         level: 'strict',
         minutes: 15,
         duration: 15,
@@ -1758,6 +1760,7 @@
         me: {
           home: 'Home screen',
           shield: 'Locked app',
+          always: 'Always locked app',
           unlock: 'Virtue',
           code: 'Code',
           settings: 'Settings',
@@ -1817,8 +1820,13 @@
       const isOpen = () => ['recording', 'code-gap', 'crashed'].includes(S.mode);
       const inCategory = (app, categories) =>
         [...categories].some((category) => CATEGORIES[category].includes(app));
-      const isProtected = (app) => S.apps.has(app) || inCategory(app, S.categories);
-      const isLocked = (app) => isProtected(app) && S.mode === 'locked';
+      const isIn = (app, { apps, categories }) => apps.has(app) || inCategory(app, categories);
+      const isAlways = (app) => isIn(app, S.always);
+      const isUnlockable = (app) => isIn(app, S.unlockable) && !isAlways(app);
+      const isLocked = (app) =>
+        (isAlways(app) && S.mode !== 'off') || (isUnlockable(app) && S.mode === 'locked');
+      const size = ({ apps, categories }) => apps.size + categories.size;
+      const chosen = ({ apps, categories }) => amount(apps.size, categories.size) || 'None';
       const amount = (apps, categories) =>
         [
           categories && `${categories} ${categories === 1 ? 'category' : 'categories'}`,
@@ -1910,10 +1918,12 @@
         home: () => (S.screen = 'home'),
         settings: () => ((S.banner = ''), (S.message = ''), (S.screen = 'settings')),
         menu: () => (S.screen = 'menu'),
-        apps: () => {
-          S.draft = { apps: new Set(S.apps), categories: new Set(S.categories) };
+        apps: (target) => {
+          const { apps, categories } = S[target];
+          S.target = target;
+          S.draft = { apps: new Set(apps), categories: new Set(categories) };
           S.expanded = new Set(
-            Object.keys(CATEGORIES).filter((c) => CATEGORIES[c].some((app) => S.apps.has(app))),
+            Object.keys(CATEGORIES).filter((c) => CATEGORIES[c].some((app) => apps.has(app))),
           );
           S.message = '';
           S.screen = 'apps';
@@ -1937,11 +1947,22 @@
           if (!S.expanded.delete(category)) S.expanded.add(category);
         },
         saveApps: () => {
-          const { apps, categories } = S.draft;
-          const missing = (from, to) => [...from].filter((item) => !to.has(item)).length;
-          const added = amount(missing(apps, S.apps), missing(categories, S.categories));
-          const removed = amount(missing(S.apps, apps), missing(S.categories, categories));
-          if (!apps.size && !categories.size) {
+          const { draft, target } = S;
+          const old = S[target];
+          const always = target === 'always';
+          const missing = (from, to) => [...from].filter((item) => !to.has(item));
+          const diff = (from, to) =>
+            amount(
+              missing(from.apps, to.apps).length,
+              missing(from.categories, to.categories).length,
+            );
+          const added = diff(draft, old);
+          const removed = diff(old, draft);
+          // An app that is always locked as well stays locked, so removing it here loosens nothing.
+          const weaker =
+            missing(old.categories, draft.categories).length > 0 ||
+            missing(old.apps, draft.apps).some((app) => always || !isAlways(app));
+          if (!size(draft) && !size(S[always ? 'unlockable' : 'always'])) {
             S.message = 'Choose at least one app or category, or turn App Protection off.';
             return;
           }
@@ -1951,9 +1972,9 @@
           if (removed) parts.push(`${removed} removed`);
           if (added) parts.push(`${added} added`);
           change(
-            `The protected apps were changed: ${parts.join(', ')}. Protected now: ${amount(apps.size, categories.size)}.`,
-            removed !== '',
-            () => Object.assign(S, { apps, categories }),
+            `The ${always ? 'always locked apps' : 'apps that can be unlocked'} were changed: ${parts.join(', ')}. Chosen now: ${chosen(draft).toLowerCase()}.`,
+            weaker,
+            () => (S[target] = draft),
           );
         },
         unlock: () => ((S.banner = ''), (S.message = ''), (S.screen = 'unlock')),
@@ -2067,7 +2088,8 @@
             S.view = view;
             S.drawer = false;
             $('web').scrollTop = 0;
-          } else if (view === 'shield') DO.open(APPS.find(isProtected));
+          } else if (view === 'shield') DO.open(APPS.find(isUnlockable));
+          else if (view === 'always') DO.open(APPS.find(isAlways));
           else DO[view]();
         },
         reset,
@@ -2160,10 +2182,15 @@
           recording: ['good', 'screen', 'Open and monitored'],
           'code-gap': ['warn', 'unlock', `Open until ${until}`],
           crashed: ['bad', 'alert', `Recording stopped, locks at ${until}`],
-          locked: ['none', 'lock', S.paused ? 'Locked, resume monitoring to record' : 'Locked'],
+          locked: [
+            'none',
+            'lock',
+            S.paused && size(S.unlockable) ? 'Locked, resume monitoring to record' : 'Locked',
+          ],
         }[S.mode];
-        const canRecord = !S.paused && !['off', 'recording'].includes(S.mode);
-        const offerCode = ['locked', 'crashed'].includes(S.mode) && codeAllowed();
+        const some = size(S.unlockable) > 0;
+        const canRecord = some && !S.paused && !['off', 'recording'].includes(S.mode);
+        const offerCode = some && ['locked', 'crashed'].includes(S.mode) && codeAllowed();
         const buttons =
           (S.message ? `<p class="error" role="alert">${S.message}</p>` : '') +
           (canRecord ? cta('Start Recording', 'picker', 'main') : '') +
@@ -2204,6 +2231,8 @@
               (v) => `<option value="${v}" ${v === current ? 'selected' : ''}>${v}${unit}</option>`,
             )
             .join('')}</select>${icon('updown', 16)}</span></label>`;
+        const appRow = (target, label) =>
+          `<button class="cell" data-do="apps" data-arg="${target}"><span class="grow">${label}</span><span class="value">${chosen(S[target])}<span class="chev">${icon('chev', 16)}</span></span></button>`;
         const levels = RANK.map(
           (l) =>
             `<label class="cell"><input type="radio" name="level" data-change="level" value="${l}" ${S.level === l ? 'checked' : ''}><span class="grow">${LEVELS[l][0]}${S.level === l || S.info.has('levels') ? `<small>${LEVELS[l][1]}</small>` : ''}</span><span class="tick">${icon('check', 20, 2.8)}</span></label>`,
@@ -2218,7 +2247,8 @@
           ${S.mode === 'code-gap' ? `<p class="foot">Your apps are open without monitoring until ${time(S.until)}.</p>` : ''}
           ${
             on
-              ? `<div class="head">Apps</div><div class="list"><button class="cell" data-do="apps"><span class="grow">Protected Apps</span><span class="value">${amount(S.apps.size, S.categories.size)}<span class="chev">${icon('chev', 16)}</span></span></button></div>
+              ? `<div class="head">Locked Apps ${info('lists', 'About locked apps')}</div><div class="list">${appRow('unlockable', 'Can Be Unlocked')}${appRow('always', 'Always Locked')}</div>
+                ${S.info.has('lists') ? '<p class="foot">A recording or a code opens the apps that can be unlocked. Always locked apps stay locked, even while you record. An app in both lists stays locked.</p>' : ''}
                 <div class="head">Level ${info('levels', 'About the levels')}</div><div class="list" role="radiogroup" aria-label="Level">${levels}</div>
                 ${S.info.has('levels') ? `<p class="foot">${about} Your partners get an email when you loosen protection.</p>` : ''}${code}`
               : ''
@@ -2266,7 +2296,7 @@
         apps: () =>
           sheet(
             settings(),
-            `${sheetHead('Choose Apps', 'settings', round('check', 'saveApps', 'Done', 'done'))}
+            `${sheetHead(S.target === 'always' ? 'Always Locked' : 'Can Be Unlocked', 'settings', round('check', 'saveApps', 'Done', 'done'))}
             ${Object.entries(CATEGORIES).map(categoryList).join('')}
             ${S.draft.categories.size ? '<p class="foot">A category also locks apps from it that you install later.</p>' : ''}
             ${S.message ? `<p class="hint error" role="alert">${S.message}</p>` : ''}`,
@@ -2286,9 +2316,9 @@
           <p>${S.pending.text.replace(/ (was|were) /g, ' will be ')} Your partners will get an email.</p>
           <div class="stack">${cta(S.pending.action, 'confirm', S.pending.action === 'Turn Off' ? 'red' : 'main')}${cta('Cancel', 'cancel')}</div></div></div>`,
         shield: () =>
-          `${fakeApp()}<div class="layer shield">${tile('Virtue')}<h3 class="isnew">${S.app} Is Protected</h3>
-          <p>Open Virtue and start a recording to use this app.</p>
-          <div class="stack">${cta('Open Virtue', 'unlock', 'main')}${cta('Close', 'home')}</div></div>`,
+          `${fakeApp()}<div class="layer shield">${tile('Virtue')}<h3 class="isnew">${S.app} Is ${isAlways(S.app) ? 'Always Locked' : 'Protected'}</h3>
+          <p>${isAlways(S.app) ? 'You chose to keep this app locked.' : 'Open Virtue and start a recording to use this app.'}</p>
+          <div class="stack">${isAlways(S.app) ? cta('Close', 'home', 'main') : cta('Open Virtue', 'unlock', 'main') + cta('Close', 'home')}</div></div>`,
         unlock: virtueHome,
         picker: () =>
           sheet(
@@ -2329,7 +2359,7 @@
           return "This sheet stands for Apple's own picker. iOS decides how it really looks.";
         if (S.screen === 'apps')
           return "This sheet stands for Apple's own app picker. iOS decides how it really looks.";
-        if (S.screen === 'app' && isProtected(S.app) && ['code-gap', 'crashed'].includes(S.mode))
+        if (S.screen === 'app' && isUnlockable(S.app) && ['code-gap', 'crashed'].includes(S.mode))
           return 'This protected app is open, and Virtue is not monitoring it.';
         if (S.screen === 'code') return 'Type the code on the phone, or let the dummy fill it in.';
         if (S.mode === 'recording')
@@ -2373,7 +2403,7 @@
         const key = ORDER.map((kind) => `<li>${mark(kind)}${KIND[kind]}</li>`).join('');
         return `<section class="isnew" id="gaps">
           <div class="titlerow"><h3 class="rowtitle">App protection</h3>${info('gaps', 'About app protection')}</div>
-          ${S.info.has('gaps') ? `<div class="explain"><p>Sam protects ${amount(S.apps.size, S.categories.size)}. A gap means Virtue was not monitoring them. It does not mean that something happened. Other apps are monitored only while a recording runs.</p><ul class="key">${key}</ul></div>` : ''}
+          ${S.info.has('gaps') ? `<div class="explain"><p>Can be unlocked: ${chosen(S.unlockable).toLowerCase()}. Always locked: ${chosen(S.always).toLowerCase()}. A gap means apps could be opened without monitoring. It does not mean that something happened. Other apps are monitored only while a recording runs.</p><ul class="key">${key}</ul></div>` : ''}
           <p class="lede">${summary.filter(Boolean).join(' · ')}</p>
           ${week ? `<div class="week">${tiles.join('')}</div>` : ''}
           ${week && !S.dayOpen ? '' : `<div class="gapcard">${week ? `<b style="display: block">${DATES[S.day]}</b>` : ''}${detail}</div>`}
@@ -2489,7 +2519,11 @@
           (S.screen === 'code' ? button('Fill in the code', 'fill') : '') +
           `<label><input type="checkbox" data-change="failNext" ${S.failNext ? 'checked' : ''}> Next recording fails to start</label>`;
         const me = S.role === 'me';
-        const view = me ? PARENT[S.screen] || S.screen : S.view;
+        const view = !me
+          ? S.view
+          : S.screen === 'shield' && isAlways(S.app)
+            ? 'always'
+            : PARENT[S.screen] || S.screen;
         const entries = S.log.length + S.mails.length;
         if (!me) S.seen = entries;
         const fresh = entries - S.seen;
@@ -2504,8 +2538,13 @@
             !me,
           );
         const noCode = !codeAllowed() || S.mode === 'off' || S.used >= S.limit;
+        const unavailable = {
+          code: noCode,
+          shield: !APPS.some(isUnlockable),
+          always: !APPS.some(isAlways),
+        };
         $('views').innerHTML = Object.entries(VIEWS[S.role])
-          .map(([id, label]) => chip('view', id, label, id === view, id === 'code' && noCode))
+          .map(([id, label]) => chip('view', id, label, id === view, unavailable[id]))
           .join('');
         $('me').hidden = !me;
         $('partner').hidden = me;
