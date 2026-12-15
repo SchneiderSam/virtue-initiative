@@ -8,7 +8,9 @@
 // mismatch on open and rebuild the cache from scratch.
 //
 // Bump CACHE_SCHEMA_VERSION whenever a table's DDL changes.
-export const CACHE_SCHEMA_VERSION = 1;
+// 2: drops the failures that releases without X-Wing recorded for X-Wing batches.
+// 3: drops the hash columns, with the batch verification they fed (BATCH-006 is retired).
+export const CACHE_SCHEMA_VERSION = 3;
 
 export type TableSchema = {
   name: string;
@@ -39,8 +41,6 @@ export const CACHE_TABLES: TableSchema[] = [
        start_time INTEGER NOT NULL,
        end_time INTEGER NOT NULL,
        created_at INTEGER NOT NULL,
-       start_hash TEXT,
-       end_hash TEXT,
        version TEXT
      )`,
     columns: [
@@ -53,8 +53,6 @@ export const CACHE_TABLES: TableSchema[] = [
       'start_time',
       'end_time',
       'created_at',
-      'start_hash',
-      'end_hash',
       'version',
     ],
   },
@@ -76,7 +74,6 @@ export const CACHE_TABLES: TableSchema[] = [
        type TEXT NOT NULL,
        data TEXT NOT NULL,
        risk REAL,
-       batch_status TEXT,
        source TEXT NOT NULL DEFAULT 'batch',
        image_w INTEGER,
        image_h INTEGER,
@@ -91,7 +88,6 @@ export const CACHE_TABLES: TableSchema[] = [
       'type',
       'data',
       'risk',
-      'batch_status',
       'source',
       'image_w',
       'image_h',

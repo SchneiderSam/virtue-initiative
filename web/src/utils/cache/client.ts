@@ -15,19 +15,13 @@ export type CacheRequest =
       method: 'setSession';
       userId: string;
       privateKey: CryptoKey | null;
+      xwingPrivateKey: CryptoKey | null;
     }
   | { id: string; method: 'cacheQuery'; query: CacheQuery; targetUserId: string }
   | { id: string; method: 'refetch' }
   | { id: string; method: 'clearCache' }
   | { id: string; method: 'deleteDeviceData'; viewerId: string; deviceId: string }
   | { id: string; method: 'getEventImage'; eventId: string }
-  | {
-      id: string;
-      method: 'getDeviceBatchEndTimes';
-      viewerId: string;
-      targetUserId: string;
-      deviceId: string;
-    }
   | { id: string; method: 'getDeviceLastUploads'; viewerId: string; targetUserId: string }
   | {
       id: string;
@@ -87,7 +81,7 @@ export type CacheQueryUpdate = {
 export type CacheQueryCallback = (update: CacheQueryUpdate) => void;
 
 export interface CacheClient {
-  setSession(userId: string, privateKey: CryptoKey | null): void;
+  setSession(userId: string, privateKey: CryptoKey | null, xwingPrivateKey: CryptoKey | null): void;
   cacheQuery(query: CacheQuery, callback: CacheQueryCallback): void;
   refetch(): void;
   // Empty the cached data for this tab, e.g. on logout. Leaves the worker running.
@@ -98,11 +92,6 @@ export interface CacheClient {
   resetCache(): Promise<void>;
   deleteDeviceData(viewerId: string, deviceId: string): Promise<void>;
   getEventImage(eventId: string): Promise<Uint8Array | null>;
-  getDeviceBatchEndTimes(
-    viewerId: string,
-    targetUserId: string,
-    deviceId: string,
-  ): Promise<number[]>;
   // Each device's latest batch end_time, keyed by device id, after syncing new batch rows.
   // null when the cache has never synced this target and couldn't now, so it can't tell.
   getDeviceLastUploads(
@@ -686,10 +675,10 @@ export function createCacheClient(): CacheClient {
   }
 
   return {
-    setSession: (userId, privateKey) => {
+    setSession: (userId, privateKey, xwingPrivateKey) => {
       localUserId = userId;
-      lastSession = { method: 'setSession', userId, privateKey };
-      send({ id: makeId(), method: 'setSession', userId, privateKey });
+      lastSession = { method: 'setSession', userId, privateKey, xwingPrivateKey };
+      send({ id: makeId(), method: 'setSession', userId, privateKey, xwingPrivateKey });
     },
 
     cacheQuery: (query, callback) => {
@@ -756,8 +745,6 @@ export function createCacheClient(): CacheClient {
 
     getEventImage: (eventId) => call<Uint8Array | null>({ method: 'getEventImage', eventId }),
 
-    getDeviceBatchEndTimes: (viewerId, targetUserId, deviceId) =>
-      call<number[]>({ method: 'getDeviceBatchEndTimes', viewerId, targetUserId, deviceId }),
     getDeviceLastUploads: (viewerId, targetUserId) =>
       call<Record<string, number> | null>({
         method: 'getDeviceLastUploads',

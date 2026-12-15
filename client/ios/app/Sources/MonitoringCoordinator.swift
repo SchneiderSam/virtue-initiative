@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import StoreKit
 import UIKit
 import VirtueKit
 
@@ -52,7 +53,7 @@ enum ExtensionCheck: Equatable {
     case failed
 }
 
-/// The one status the main screen shows.
+/// The one status the main screen shows, first match wins (CLIENT-006).
 enum MonitoringState: Equatable {
     case signedOut
     case paused
@@ -61,13 +62,31 @@ enum MonitoringState: Equatable {
     /// Safari reports that All Websites or Private Browsing is not allowed.
     /// This can happen before anything has ever been captured.
     case needsPermission
+    /// Capture failures reached the Capture Failed threshold (CORE-006).
+    case needsAttention
     case active
+    /// Set up, but no screenshot has been taken yet.
+    case waiting
 }
 
 final class MonitoringCoordinator: ObservableObject {
     @Published var email: String = ""
     @Published var password: String = ""
     @Published var deviceName: String = ""
+    /// The sign-in form's "Custom server URL" box, blank for the default
+    /// server. Starts from the last sign-in (CLIENT-034).
+    @Published var serverAddress: String = ""
+    /// Whether the sign-in form's Advanced section, which holds that box, is
+    /// open. Closing it clears the box, so a hidden value never applies
+    /// (CLIENT-034).
+    @Published var advancedExpanded: Bool = false {
+        didSet {
+            if !advancedExpanded {
+                serverAddress = ""
+                loginError = nil
+            }
+        }
+    }
 
     /// The latest progress or failure message, shown under Advanced in
     /// Status Details.
@@ -79,7 +98,6 @@ final class MonitoringCoordinator: ObservableObject {
     @Published private(set) var loginError: String? = nil
     @Published private(set) var loggedIn: Bool = false
     @Published private(set) var deviceId: String = "<none>"
-    @Published private(set) var accountEmail: String?
     @Published private(set) var monitoringEnabled: Bool = VirtueShared.defaultMonitoringEnabled
     @Published private(set) var monitoringState: MonitoringState = .signedOut
     @Published private(set) var safariSetup = SafariSetupState()
@@ -138,6 +156,10 @@ final class MonitoringCoordinator: ObservableObject {
         bindAppLifecycleState()
         refreshSessionState()
         refreshCoreStatus()
+        if let server = coreStatus?.rememberedServer {
+            serverAddress = server
+            advancedExpanded = true
+        }
         refreshSafariStatus()
         startStatusRefreshTimerIfNeeded()
     }
@@ -163,6 +185,7 @@ final class MonitoringCoordinator: ObservableObject {
             loginError = "Password is required"
             return
         }
+        let server = CustomServer.server(fromInput: serverAddress)
 
         statusMessage = "Signing in..."
         loginError = nil
@@ -174,35 +197,63 @@ final class MonitoringCoordinator: ObservableObject {
             trimmedDeviceName.isEmpty ? UIDevice.current.name : trimmedDeviceName
         let configDirPath = configDir.path
         let dataDirPath = dataDir.path
+        let details = platformDetails()
 
         Task { @MainActor in
+            // Only the Virtue Initiative server gets Apple's RESCIND_CONSENT
+            // notifications, so a self-hosted server has no use for the ID.
+            var appTransactionID = ""
+            if server == nil {
+                appTransactionID = await Self.appTransactionID() ?? ""
+            }
             let error = await Task.detached(priority: .userInitiated) { () -> String? in
                 if let initError = NativeBridge.ensureInitialized(
                     configDir: configDirPath,
-                    dataDir: dataDirPath
+                    dataDir: dataDirPath,
+                    platformDetails: details
                 ) {
-                    return initError
+                    // Developer text from the core's setup: log it and show
+                    // CORE-032's `failed` sentence instead (CLIENT-015).
+                    NSLog("%@", "Virtue could not start the core: \(initError)")
+                    return CoreReply.failedMessage
                 }
                 return NativeBridge.login(
-                    email: trimmedEmail, password: pw, deviceName: resolvedDeviceName)
+                    email: trimmedEmail,
+                    password: pw,
+                    deviceName: resolvedDeviceName,
+                    server: server,
+                    appTransactionID: appTransactionID
+                )
             }.value
             isSigningIn = false
+            // CLIENT-004: the core's sentence as it is; its code and details
+            // are in the log.
             if let error {
-                statusMessage = "Login failed: \(error)"
+                statusMessage = error
                 loginError = error
                 return
             }
             password = ""
+            // The next sign-in starts open only for a custom server (CLIENT-034).
+            if server == nil { advancedExpanded = false }
             setMonitoringEnabled(true)
-            // Core's AuthState/DeviceCredentials don't carry the account email, so this
-            // is app-layer state persisted here purely to prefill the bug-report form's
-            // contact-email field — mirrors the Android client's AccountEmailStore.
-            UserDefaults.standard.set(trimmedEmail, forKey: VirtueShared.accountEmailKey)
             refreshSessionState()
             refreshCoreStatus()
             refreshSafariStatus()
             statusMessage = "Signed in. Enable Virtue Safari extension in Safari settings."
         }
+    }
+
+    /// The App Store download this install came from, registered with the
+    /// device so a parent withdrawing consent signs it out (API-072). Sent for
+    /// every account, so it says nothing about the person's age.
+    private static func appTransactionID() async -> String? {
+        guard let result = try? await AppTransaction.shared,
+            case .verified(let transaction) = result
+        else {
+            return nil
+        }
+        return transaction.appTransactionID
     }
 
     func logout() {
@@ -212,14 +263,15 @@ final class MonitoringCoordinator: ObservableObject {
         isSigningOut = true
         let configDirPath = configDir.path
         let dataDirPath = dataDir.path
+        let details = platformDetails()
         Task { @MainActor in
             let error = await Task.detached(priority: .userInitiated) {
-                NativeBridge.ensureInitialized(configDir: configDirPath, dataDir: dataDirPath)
+                NativeBridge.ensureInitialized(
+                    configDir: configDirPath, dataDir: dataDirPath, platformDetails: details)
                 return NativeBridge.logout()
             }.value
             isSigningOut = false
             statusMessage = error.map { "Logout warning: \($0)" } ?? "Signed out"
-            UserDefaults.standard.removeObject(forKey: VirtueShared.accountEmailKey)
             refreshSessionState()
             refreshCoreStatus()
             refreshSafariStatus()
@@ -229,8 +281,10 @@ final class MonitoringCoordinator: ObservableObject {
     func toggleMonitoring() {
         guard !isSigningOut else { return }
         actionError = nil
-        let nextValue = !monitoringEnabled
-        guard !nextValue else {
+        // Paused by the switch or by the core: a pause recorded in the core
+        // lasts until resumed, whatever the switch says (CLIENT-032, CORE-033).
+        let resuming = isPaused
+        guard !resuming else {
             Task { @MainActor in
                 let error = await Task.detached(priority: .userInitiated) {
                     NativeBridge.requestResumeMonitoring()
@@ -278,21 +332,20 @@ final class MonitoringCoordinator: ObservableObject {
         includeLogs: Bool,
         completion: @escaping (String?) -> Void
     ) {
-        let details = platformDetails()
         Task { @MainActor in
             let error = await Task.detached(priority: .userInitiated) {
                 NativeBridge.reportIssue(
                     message: message,
                     contactEmail: contactEmail,
-                    includeLogs: includeLogs,
-                    platformDetails: details
+                    includeLogs: includeLogs
                 )
             }.value
             completion(error)
         }
     }
 
-    /// Best-effort "iOS <version> (<model>)" string, e.g. `"iOS 17.5.1 (iPhone)"`.
+    /// Best-effort "iOS <version> (<model>)" string, e.g. `"iOS 17.5.1 (iPhone)"`,
+    /// which Report an Issue sends (CORE-030).
     private func platformDetails() -> String {
         let device = UIDevice.current
         return "\(device.systemName) \(device.systemVersion) (\(device.model))"
@@ -310,7 +363,8 @@ final class MonitoringCoordinator: ObservableObject {
 
         let error = NativeBridge.ensureInitialized(
             configDir: configDir.path,
-            dataDir: dataDir.path
+            dataDir: dataDir.path,
+            platformDetails: platformDetails()
         )
 
         if let error {
@@ -321,10 +375,10 @@ final class MonitoringCoordinator: ObservableObject {
     }
 
     private func refreshSessionState() {
-        loggedIn = NativeBridge.isLoggedIn()
-        deviceId = NativeBridge.getDeviceId() ?? "<none>"
+        let status = NativeBridge.status()
+        loggedIn = status?.isAuthenticated ?? false
+        deviceId = status?.deviceId ?? "<none>"
         monitoringEnabled = readMonitoringEnabledPreference()
-        accountEmail = UserDefaults.standard.string(forKey: VirtueShared.accountEmailKey)
     }
 
     private func bindAppLifecycleState() {
@@ -505,23 +559,35 @@ final class MonitoringCoordinator: ObservableObject {
         updateMonitoringState()
     }
 
+    /// Paused when the switch is off or the core reports a stop
+    /// (CLIENT-032). Opening the app never resumes.
+    var isPaused: Bool { !monitoringEnabled || coreStatus?.headline == .paused }
+
     /// Deliberately ignores `is_running` and heartbeat freshness: the app's
     /// own daemon is almost never running, and Safari is never in the
     /// foreground while this screen is, so both read as "stopped" every time
     /// someone looks. Setup facts persist, so they give the same answer
     /// whenever the app is opened.
+    ///
+    /// The core picks every row but the setup ones (CORE-010), which come
+    /// after signed out and paused (CLIENT-006).
     private func updateMonitoringState() {
         let setup = safariSetup
-        if !loggedIn {
+        let headline = coreStatus?.headline ?? .signedOut
+        if headline == .signedOut {
             monitoringState = .signedOut
-        } else if !monitoringEnabled {
+        } else if isPaused {
             monitoringState = .paused
         } else if !setup.extensionTurnedOn {
             monitoringState = .needsSetup
         } else if setup.allSitesGranted == false || setup.privateAllowed == false {
             monitoringState = .needsPermission
         } else {
-            monitoringState = .active
+            switch headline {
+            case .needsAttention: monitoringState = .needsAttention
+            case .active: monitoringState = .active
+            case .signedOut, .paused, .waiting: monitoringState = .waiting
+            }
         }
     }
 
@@ -633,7 +699,7 @@ final class MonitoringCoordinator: ObservableObject {
     }
 
     private func loadCoreStatus() -> CoreServiceStatus? {
-        NativeBridge.getStatusJson().flatMap(CoreServiceStatus.decode(fromJson:))
+        NativeBridge.status()
     }
 
     private func timestamp(forKey key: String, defaults: UserDefaults) -> TimeInterval? {

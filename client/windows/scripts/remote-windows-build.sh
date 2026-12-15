@@ -25,7 +25,7 @@ Options:
   --no-cow                        Don't use the Dev Drive even if the VM has one
   --target <triple>               Rust target for packaging modes. Default: x86_64-pc-windows-msvc
   --profile <Debug|Release>       Packaging profile. Default: Debug
-  --version <version>             Artifact label. Default: 0.1.9-dev
+  --version <version>             Artifact label. Default: 0.1.10-dev
   --clean                         Run cargo clean before packaging
   --skip-sync                     Reuse remote source tree without uploading local client/
   --log-dir <dir>                 Local directory for full remote run logs.
@@ -63,7 +63,7 @@ USE_COW=1
 WIN_COW_ROOT="${VIRTUE_WIN_COW_ROOT:-V:/virtue}"
 TARGET="x86_64-pc-windows-msvc"
 PROFILE="Debug"
-VERSION="0.1.9-dev"
+VERSION="0.1.10-dev"
 CLEAN=0
 SKIP_SYNC=0
 LOG_DIR="$REPO_ROOT/client/windows/dist/remote-logs"
@@ -228,6 +228,16 @@ if [[ $SKIP_SYNC -eq 0 ]]; then
   scp -q "$ARCHIVE_PATH" "$BUILD_HOST:$REMOTE_ARCHIVE_NAME"
 fi
 
+# The package carries the third party notices (CLIENT-038). Their Rust part comes from
+# scripts/notices.ts, which the VM has no copy of or the tools for (bun, cargo-about), so
+# it is written here and sent on. build-msix.ps1 adds the NuGet part.
+REMOTE_NOTICES_NAME="virtue-notices-$WORKTREE_KEY.txt"
+if [[ "$MODE" == "msix" ]]; then
+  require_cmd bun
+  (cd "$REPO_ROOT" && bun scripts/notices.ts windows --out "$TMP_DIR/notices")
+  scp -q "$TMP_DIR/notices/windows/THIRD_PARTY_NOTICES.txt" "$BUILD_HOST:$REMOTE_NOTICES_NAME"
+fi
+
 CLEAN_BOOL='$false'
 if [[ $CLEAN -eq 1 ]]; then
   CLEAN_BOOL='$true'
@@ -291,6 +301,12 @@ if (-not \$skipSync) {
 
 if (-not (Test-Path \$clientDir)) {
     throw "Missing client workspace at \$clientDir"
+}
+
+if (\$mode -eq "msix") {
+    \$noticesDir = Join-Path \$clientDir "target-notices\\windows"
+    New-Item -ItemType Directory -Force -Path \$noticesDir | Out-Null
+    Copy-Item -Force (Join-Path \$HOME "$(ps_quote "$REMOTE_NOTICES_NAME")") (Join-Path \$noticesDir "THIRD_PARTY_NOTICES.txt")
 }
 
 Push-Location \$clientDir

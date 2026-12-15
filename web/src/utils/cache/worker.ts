@@ -38,19 +38,13 @@ type CacheRequest =
       method: 'setSession';
       userId: string;
       privateKey: CryptoKey | null;
+      xwingPrivateKey: CryptoKey | null;
     }
   | { id: string; method: 'cacheQuery'; query: WorkerCacheQuery; targetUserId: string }
   | { id: string; method: 'refetch' }
   | { id: string; method: 'clearCache' }
   | { id: string; method: 'deleteDeviceData'; viewerId: string; deviceId: string }
   | { id: string; method: 'getEventImage'; eventId: string }
-  | {
-      id: string;
-      method: 'getDeviceBatchEndTimes';
-      viewerId: string;
-      targetUserId: string;
-      deviceId: string;
-    }
   | { id: string; method: 'getDeviceLastUploads'; viewerId: string; targetUserId: string }
   | {
       id: string;
@@ -248,8 +242,8 @@ function sqlMergeDataPage(viewerId: string, targetUserId: string, page: DataPage
   try {
     for (const batch of page.batches) {
       db.exec(
-        `INSERT OR IGNORE INTO batches(id,viewer_id,target_user_id,device_id,url,encrypted_key,start_time,end_time,created_at,end_hash,version)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR IGNORE INTO batches(id,viewer_id,target_user_id,device_id,url,encrypted_key,start_time,end_time,created_at,version)
+         VALUES(?,?,?,?,?,?,?,?,?,?)`,
         {
           bind: [
             batch.id,
@@ -261,7 +255,6 @@ function sqlMergeDataPage(viewerId: string, targetUserId: string, page: DataPage
             batch.start_time,
             batch.end_time,
             batch.created_at,
-            batch.end_hash,
             batch.version,
           ],
         },
@@ -312,7 +305,6 @@ function sqlGetUnmaterializedBatches(
           start_time: row.start_time as number,
           end_time: row.end_time as number,
           created_at: row.created_at as number,
-          end_hash: (row.end_hash as string | null) ?? '0'.repeat(64),
           version: (row.version as string | null) ?? 'v0.1',
         }),
     },
@@ -334,8 +326,8 @@ function sqlWriteMaterializedEvents(
       delete dataWithoutImage.image;
 
       db.exec(
-        `INSERT OR REPLACE INTO events(id,viewer_id,target_user_id,device_id,ts,type,data,risk,batch_status,source,image_w,image_h,created_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT OR REPLACE INTO events(id,viewer_id,target_user_id,device_id,ts,type,data,risk,source,image_w,image_h,created_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
         {
           bind: [
             event.id,
@@ -346,7 +338,6 @@ function sqlWriteMaterializedEvents(
             event.type,
             JSON.stringify(dataWithoutImage),
             event.risk ?? null,
-            event.batch_status ?? null,
             event.source ?? 'batch',
             event.image_w ?? null,
             event.image_h ?? null,
@@ -403,7 +394,6 @@ function sqlQueryEvents(
         data: JSON.parse(row.data as string) as Record<string, unknown>,
         created_at: row.created_at as number,
         risk: row.risk != null ? (row.risk as number) : undefined,
-        batch_status: ((row.batch_status as string | null) ?? 'unknown') as FeedLog['batch_status'],
         source: ((row.source as string | null) ?? 'batch') as FeedLog['source'],
         image_w: row.image_w != null ? (row.image_w as number) : undefined,
         image_h: row.image_h != null ? (row.image_h as number) : undefined,
@@ -434,23 +424,6 @@ function sqlDeleteDeviceData(viewerId: string, deviceId: string): void {
 function sqlGetEventImage(eventId: string): Uint8Array | null {
   const result = db.selectValue(`SELECT data FROM event_images WHERE event_id=?`, [eventId]);
   return (result as Uint8Array | undefined) ?? null;
-}
-
-function sqlGetDeviceBatchEndTimes(
-  viewerId: string,
-  targetUserId: string,
-  deviceId: string,
-): number[] {
-  const times: number[] = [];
-  db.exec(
-    `SELECT end_time FROM batches WHERE viewer_id=? AND target_user_id=? AND device_id=? ORDER BY end_time ASC`,
-    {
-      bind: [viewerId, targetUserId, deviceId],
-      rowMode: 'array',
-      callback: (row: [number]) => times.push(row[0]),
-    },
-  );
-  return times;
 }
 
 // Whether /data has ever been merged for this viewer and target (a feeds row exists).
@@ -501,8 +474,7 @@ function sqlGetDecryptionStats(
 
   const totalBatches =
     (db.selectValue(`SELECT COUNT(*) FROM batches b WHERE ${batchWhere}`, batchBind) as
-      | number
-      | undefined) ?? 0;
+      number | undefined) ?? 0;
 
   const decryptedBatches =
     (db.selectValue(
@@ -545,8 +517,7 @@ function sqlGetDecryptionStats(
 
   const totalEvents =
     (db.selectValue(`SELECT COUNT(*) FROM events WHERE ${eventWhere}`, eventBind) as
-      | number
-      | undefined) ?? 0;
+      number | undefined) ?? 0;
   const totalScreenshots =
     (db.selectValue(
       `SELECT COUNT(*) FROM events WHERE ${eventWhere} AND image_w IS NOT NULL`,
@@ -590,7 +561,13 @@ const BASE =
   ((import.meta as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL ??
     'http://localhost:8787') + `/${CURRENT_API_VERSION}`;
 
-let session: { userId: string; privateKey: CryptoKey | null } | null = null;
+type WorkerSession = {
+  userId: string;
+  privateKey: CryptoKey | null;
+  xwingPrivateKey: CryptoKey | null;
+};
+
+let session: WorkerSession | null = null;
 
 // queryId → query metadata; kept until done:true is posted
 const activeQueries = new Map<string, { query: WorkerCacheQuery; targetUserId: string }>();
@@ -704,6 +681,16 @@ function reportUnauthorized() {
   (self as unknown as DedicatedWorkerGlobalScope).postMessage({ type: 'unauthorized' });
 }
 
+/** WEB-006: tell the page when a reply says the session is gone (code `invalid_session`). */
+async function checkSession(res: Response) {
+  if (res.status !== 401) return;
+  const body = (await res
+    .clone()
+    .json()
+    .catch(() => null)) as { code?: unknown } | null;
+  if (body?.code === 'invalid_session') reportUnauthorized();
+}
+
 async function fetchData(params?: { since?: number }): Promise<DataPage> {
   const qs = new URLSearchParams();
   // /data only accepts an integer. Flooring can re-fetch the newest batch, which the merge
@@ -714,7 +701,7 @@ async function fetchData(params?: { since?: number }): Promise<DataPage> {
     credentials: 'include',
     signal: AbortSignal.timeout(DATA_FETCH_TIMEOUT_MS),
   });
-  if (res.status === 401) reportUnauthorized();
+  await checkSession(res);
   if (!res.ok) throw new Error(`getData failed: ${res.status}`);
   return res.json() as Promise<DataPage>;
 }
@@ -738,7 +725,7 @@ async function fetchDeviceOwners(): Promise<Map<string, string>> {
       credentials: 'include',
       signal: AbortSignal.timeout(DATA_FETCH_TIMEOUT_MS),
     });
-    if (res.status === 401) reportUnauthorized();
+    await checkSession(res);
     if (!res.ok) throw new Error(`getDevices failed: ${res.status}`);
     const devices = (await res.json()) as Array<{ id: string; owner: string }>;
     return new Map(devices.map((device) => [device.id, device.owner]));
@@ -776,7 +763,7 @@ async function fetchBatchRows(viewerId: string, targetUserId: string) {
 
 async function fetchAndDecrypt(targetUserId: string, force: boolean): Promise<void> {
   if (!session) return;
-  const { userId: viewerId, privateKey } = session;
+  const { userId: viewerId, privateKey, xwingPrivateKey } = session;
   const cutoffTs = Date.now() - THIRTY_DAYS_MS;
   console.log('[cache-worker] fetchAndDecrypt start for', targetUserId);
 
@@ -824,8 +811,9 @@ async function fetchAndDecrypt(targetUserId: string, force: boolean): Promise<vo
   // read-modify of this timestamp between awaits is race-free.
   let lastProgressPostAt = 0;
 
-  // Per-batch key unwrap. Prefer the native-WebCrypto path (off-thread X25519), falling back
-  // to the pure-JS @hpke path on browsers whose crypto.subtle lacks X25519. The native
+  // Per-batch key unwrap. For X25519, prefer the native-WebCrypto path (off-thread), falling
+  // back to the pure-JS @hpke path on browsers whose crypto.subtle lacks X25519. X-Wing
+  // only has the @hpke path. The native
   // unwrapper does a small one-time setup, so build it once for the whole run.
   const nativeUnwrap = await createNativeBatchKeyUnwrapper(privateKey);
   console.log(
@@ -834,7 +822,10 @@ async function fetchAndDecrypt(targetUserId: string, force: boolean): Promise<vo
   );
   const openBatchKey = (encKey: string): Promise<CryptoKey> => {
     const bytes = Uint8Array.fromBase64(encKey);
-    return nativeUnwrap ? nativeUnwrap(bytes) : unwrapBatchKey(privateKey, bytes);
+    // The native path takes only an X25519 wrapped key, which is 80 bytes (BATCH-005).
+    return nativeUnwrap && bytes.length === 80
+      ? nativeUnwrap(bytes)
+      : unwrapBatchKey(privateKey, bytes, xwingPrivateKey);
   };
 
   // Events materialized since the last delta flush (image bytes stripped to match
@@ -858,7 +849,7 @@ async function fetchAndDecrypt(targetUserId: string, force: boolean): Promise<vo
     while (queue.length > 0) {
       const batch = queue.shift()!;
       try {
-        const events = await decryptAndFlattenBatch(batch, openBatchKey, '0'.repeat(64));
+        const events = await decryptAndFlattenBatch(batch, openBatchKey);
         sqlWriteMaterializedEvents(viewerId, targetUserId, batch.id, events);
         for (const ev of events) {
           const data = { ...ev.data };
@@ -958,7 +949,11 @@ async function handleStreaming(
       req.privateKey != null,
     );
     if (session?.userId !== req.userId) sessionEpoch++;
-    session = { userId: req.userId, privateKey: req.privateKey };
+    session = {
+      userId: req.userId,
+      privateKey: req.privateKey,
+      xwingPrivateKey: req.xwingPrivateKey,
+    };
     rowSync.forgetSynced();
     const targets = new Set([req.userId, ...knownTargetUserIds]);
     console.log('[cache-worker] setSession kicking off fetch for targets:', [...targets]);
@@ -1016,9 +1011,6 @@ async function dispatchOneShot(req: CacheRequest): Promise<unknown> {
   }
   if (req.method === 'getEventImage') {
     return sqlGetEventImage(req.eventId);
-  }
-  if (req.method === 'getDeviceBatchEndTimes') {
-    return sqlGetDeviceBatchEndTimes(req.viewerId, req.targetUserId, req.deviceId);
   }
   if (req.method === 'getDeviceLastUploads') {
     // Sync first so the answer includes the latest uploads. If that can't happen, what's
@@ -1094,7 +1086,11 @@ self.onmessage = async (e: MessageEvent<CacheRequest>) => {
     if (isHandleLockedError(err)) initLockedOut = true;
     if (req.method === 'setSession') {
       // Kept for when the database opens, since a retry re-sends only the query.
-      session = { userId: req.userId, privateKey: req.privateKey };
+      session = {
+        userId: req.userId,
+        privateKey: req.privateKey,
+        xwingPrivateKey: req.xwingPrivateKey,
+      };
     }
     const message = `cache unavailable: ${(err as Error).message}`;
     if (req.method === 'cacheQuery') {

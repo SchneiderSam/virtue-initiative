@@ -21,7 +21,6 @@ vi.mock('../../utils/cache/client', () => ({
     resetCache: () => resetCache(),
     deleteDeviceData: vi.fn(() => Promise.resolve()),
     getEventImage: vi.fn(() => Promise.resolve(null)),
-    getDeviceBatchEndTimes: vi.fn(() => Promise.resolve([])),
     getDecryptionStats: vi.fn(),
   },
   logCacheQuery: vi.fn(),
@@ -360,7 +359,7 @@ describe('Settings — DNS check domain (WEB-073)', () => {
     expect(bodies).toHaveLength(0);
   });
 
-  it('explains and sends nothing for example.com, the control domain', async () => {
+  it('explains and sends nothing for a control domain or its subdomain', async () => {
     const bodies = capturePatches();
     const user = userEvent.setup();
     renderWithClient(<Settings />);
@@ -368,12 +367,33 @@ describe('Settings — DNS check domain (WEB-073)', () => {
     await screen.findByDisplayValue(TEST_USER.name!);
     await user.click(await checkSwitch());
     const input = await screen.findByLabelText('DNS check domain');
-    await user.type(input, 'block.example.com');
+    await user.type(input, 'www.google.com');
     await user.click(saveDomain());
 
-    expect(await screen.findByText(/virtue uses example\.com to check/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/virtue uses this domain to check your network/i),
+    ).toBeInTheDocument();
     expect(input).toHaveAttribute('aria-invalid', 'true');
     expect(bodies).toHaveLength(0);
+  });
+
+  it("shows the server's message and keeps the typed domain when the server refuses it", async () => {
+    const message =
+      'Virtue could not open https://nosite.example.net. Use a domain with a working website, such as example.net.';
+    server.use(
+      http.patch(`${BASE}/user`, () => HttpResponse.json({ error: message }, { status: 400 })),
+    );
+    const user = userEvent.setup();
+    renderWithClient(<Settings />);
+
+    await screen.findByDisplayValue(TEST_USER.name!);
+    await user.click(await checkSwitch());
+    const input = await screen.findByLabelText('DNS check domain');
+    await user.type(input, 'nosite.example.net');
+    await user.click(saveDomain());
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(input).toHaveValue('nosite.example.net');
   });
 
   it('sends null and hides the field when switched off with a saved domain after confirming', async () => {

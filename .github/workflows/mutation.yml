@@ -19,7 +19,9 @@ permissions:
 jobs:
   core:
     name: Rust core (cargo-mutants)
-    runs-on: ubuntu-latest
+    # Pinned for the same reason as client-linux.yml: leptonica-sys 0.4.9 does not
+    # build on ubuntu-latest (26.04).
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
       - name: Checkout
@@ -54,37 +56,6 @@ jobs:
         with:
           name: mutants-core
           path: client/mutants.out
-          if-no-files-found: ignore
-
-  hash-server:
-    name: Hash server (cargo-mutants)
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: hash-server
-
-      - name: Install cargo-mutants
-        run: cargo install --locked cargo-mutants
-
-      - name: Mutate hash-server
-        run: cargo mutants --timeout 120 --in-place
-        working-directory: hash-server
-
-      - name: Upload report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: mutants-hash-server
-          path: hash-server/mutants.out
           if-no-files-found: ignore
 
   web:

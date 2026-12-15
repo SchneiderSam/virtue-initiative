@@ -18,6 +18,9 @@ import type {
   SignupPayload,
   SignupResponse,
   SignupValidation,
+  LoginPayload,
+  PasswordResetPayload,
+  KeySuite,
   EmailVerifyResponse,
   UpdateUserPayload,
   ChangePasswordPayload,
@@ -37,6 +40,8 @@ import type {
   FeatureFlag,
   UpsertFeatureFlagPayload,
   SetFeatureFlagOverridePayload,
+  Announcement,
+  CreateAnnouncementPayload,
 } from '@virtueinitiative/shared-web/types';
 export type {
   EmailFrequency,
@@ -55,6 +60,9 @@ export type {
   SignupPayload,
   SignupResponse,
   SignupValidation,
+  LoginPayload,
+  PasswordResetPayload,
+  KeySuite,
   EmailVerifyResponse,
   UpdateUserPayload,
   ChangePasswordPayload,
@@ -74,6 +82,8 @@ export type {
   FeatureFlag,
   UpsertFeatureFlagPayload,
   SetFeatureFlagOverridePayload,
+  Announcement,
+  CreateAnnouncementPayload,
 };
 
 const BASE =
@@ -95,46 +105,8 @@ export function reportUnauthorized() {
   unauthorizedHandler?.();
 }
 
-function firstValidationMessage(details: unknown): string | null {
-  if (!details) {
-    return null;
-  }
-
-  if (Array.isArray(details)) {
-    for (const item of details) {
-      if (typeof item === 'string' && item.trim()) {
-        return item;
-      }
-      const nested = firstValidationMessage(item);
-      if (nested) {
-        return nested;
-      }
-    }
-    return null;
-  }
-
-  if (typeof details === 'object') {
-    const record = details as Record<string, unknown>;
-
-    if (Array.isArray(record.errors)) {
-      const topError = record.errors.find(
-        (error): error is string => typeof error === 'string' && error.trim().length > 0,
-      );
-      if (topError) {
-        return topError;
-      }
-    }
-
-    for (const value of Object.values(record)) {
-      const nested = firstValidationMessage(value);
-      if (nested) {
-        return nested;
-      }
-    }
-  }
-
-  return null;
-}
+/** WEB-006: the code the API gives a missing, invalid or expired session (API-003). */
+export const INVALID_SESSION_CODE = 'invalid_session';
 
 export function describeError(err: unknown, fallback: string): string | null {
   if (err && typeof err === 'object' && 'toastHandled' in err) {
@@ -178,26 +150,18 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 
   if (!res.ok) {
-    if (res.status === 401) {
-      unauthorizedHandler?.();
-    }
-
     const body = (await res.json().catch(() => ({}))) as {
+      code?: unknown;
       error?: unknown;
       details?: unknown;
     };
-    let message = typeof body.error === 'string' ? body.error : res.statusText;
-
-    if (message === 'Bad Request') {
-      const validationMessage = firstValidationMessage(body.details);
-      message = validationMessage
-        ? `Invalid request: ${validationMessage}`
-        : 'Invalid request data';
-    } else if (message === 'Unauthorized') {
-      message = 'Your session is invalid or expired. Please log in again.';
-    } else if (message === 'Not found') {
-      message = 'Requested resource was not found.';
+    const code = typeof body.code === 'string' ? body.code : undefined;
+    // WEB-006: end the session on the API's code, not on any 401.
+    if (code === INVALID_SESSION_CODE) {
+      unauthorizedHandler?.();
     }
+    // WEB-010: show the server's sentence as is.
+    let message = (typeof body.error === 'string' && body.error) || res.statusText;
     // WEB-071
     if (res.status >= 500) {
       message = SERVER_ERROR_MESSAGE;
@@ -205,6 +169,7 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
 
     throw Object.assign(new Error(message), {
       status: res.status,
+      code,
       details: body.details,
     });
   }
@@ -225,10 +190,10 @@ export const api = {
     return req<LoginMaterial>(`/user/login-material?${qs.toString()}`);
   },
 
-  login: (email: string, password_auth: string, timezone?: string) =>
+  login: (payload: LoginPayload) =>
     req<void>('/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password_auth, ...(timezone ? { timezone } : {}) }),
+      body: JSON.stringify(payload),
     }),
 
   signupRequest: (email: string, to?: string, turnstileToken?: string) =>
@@ -292,15 +257,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  resetPassword: (
-    token: string,
-    payload: {
-      password_auth: string;
-      password_salt: string;
-      pub_key?: string;
-      encrypted_priv_key?: string;
-    },
-  ) =>
+  resetPassword: (token: string, payload: Omit<PasswordResetPayload, 'token'>) =>
     req<void>('/password-reset/finalize', {
       method: 'POST',
       body: JSON.stringify({ token, ...payload }),
@@ -397,6 +354,21 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+
+  // api/SPEC.md API-069 to API-074.
+  getAdminAnnouncements: () => req<Announcement[]>('/admin/announcements'),
+
+  createAdminAnnouncement: (payload: CreateAnnouncementPayload) =>
+    req<Announcement>('/admin/announcements', { method: 'POST', body: JSON.stringify(payload) }),
+
+  updateAdminAnnouncement: (id: string, payload: CreateAnnouncementPayload) =>
+    req<Announcement>(`/admin/announcements/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAdminAnnouncement: (id: string) =>
+    req<void>(`/admin/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   getData: (params?: { since?: number }) => {
     const qs = new URLSearchParams();

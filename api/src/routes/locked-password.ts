@@ -15,7 +15,11 @@ import {
 import { sendEmail } from '../lib/email';
 import { renderLockedPasswordAccessedTemplate } from '../lib/email/templates';
 import { Env, Variables } from '../types/bindings';
-import { createLockedPasswordSchema } from '../../../shared-web/types';
+import { notFound } from '../lib/errors';
+import {
+  createLockedPasswordSchema,
+  type RevealLockedPasswordResponse,
+} from '../../../shared-web/types';
 
 const lockedPasswords = new Hono<{ Bindings: Env; Variables: Variables }>();
 
@@ -65,7 +69,7 @@ lockedPasswords.post(
   authenticateWebSession(),
   validateZ('json', createLockedPasswordSchema),
   async (c) => {
-    const { label, wrapped_value } = c.req.valid('json');
+    const { label, wrapped_value, suite = 'x25519' } = c.req.valid('json');
     const id = crypto.randomUUID();
 
     await createLockedPassword(c.env.DB, {
@@ -73,6 +77,7 @@ lockedPasswords.post(
       owner_id: c.get('sub'),
       label,
       wrapped_value,
+      suite,
       created_at: Date.now(),
     });
 
@@ -100,7 +105,7 @@ lockedPasswords.post('/:id/reveal', authenticateWebSession(), async (c) => {
   const entry = await findOwnedLockedPassword(c.env.DB, id, ownerId);
 
   if (!entry) {
-    return c.json({ error: 'Not found' }, 404);
+    return notFound(c);
   }
 
   const wasAccessed = entry.accessed_at !== null;
@@ -111,7 +116,11 @@ lockedPasswords.post('/:id/reveal', authenticateWebSession(), async (c) => {
     await notifyWatchersAboutLockedPasswordAccess(c.env.DB, c.env, ownerId, entry.label);
   }
 
-  return c.json({ wrapped_value: entry.wrapped_value, accessed_at: accessedAt });
+  return c.json<RevealLockedPasswordResponse>({
+    wrapped_value: entry.wrapped_value,
+    suite: entry.suite,
+    accessed_at: accessedAt,
+  });
 });
 
 lockedPasswords.delete('/:id', authenticateWebSession(), async (c) => {
@@ -119,7 +128,7 @@ lockedPasswords.delete('/:id', authenticateWebSession(), async (c) => {
   const entry = await findOwnedLockedPassword(c.env.DB, id, c.get('sub'));
 
   if (!entry) {
-    return c.json({ error: 'Not found' }, 404);
+    return notFound(c);
   }
 
   await markLockedPasswordDeleted(c.env.DB, id, Date.now());
@@ -132,7 +141,7 @@ lockedPasswords.post('/:id/restore', authenticateWebSession(), async (c) => {
   const entry = await findOwnedLockedPassword(c.env.DB, id, c.get('sub'));
 
   if (!entry) {
-    return c.json({ error: 'Not found' }, 404);
+    return notFound(c);
   }
 
   await restoreLockedPassword(c.env.DB, id);
@@ -145,7 +154,7 @@ lockedPasswords.delete('/:id/permanent', authenticateWebSession(), async (c) => 
   const entry = await findOwnedLockedPassword(c.env.DB, id, c.get('sub'));
 
   if (!entry) {
-    return c.json({ error: 'Not found' }, 404);
+    return notFound(c);
   }
 
   await deleteLockedPasswordById(c.env.DB, id);

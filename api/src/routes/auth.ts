@@ -6,6 +6,7 @@ import { authenticateWebSession } from '../middleware/auth';
 import { rateLimitByDevice, rateLimitByIp } from '../middleware/rate-limit';
 import { validateZ } from '../middleware/validation';
 import {
+  addXWingKeyIfMissing,
   changeUserPassword,
   createEmailToken,
   createSessionRecord,
@@ -28,6 +29,7 @@ import {
   renderPasswordResetTemplate,
 } from '../lib/email/templates';
 import { notifyWatchersAboutDnsFilterCheck } from '../lib/dns-filter-alerts';
+import { servesHttps } from '../lib/dns-filter-domain';
 import { sendEmail } from '../lib/email';
 import { decodeBase64, encodeBase64 } from '../lib/encoding';
 import { EMAIL_VERIFICATION_TTL_MS, PASSWORD_RESET_TTL_MS } from '../lib/email-domain';
@@ -69,6 +71,15 @@ import {
   requestLocation,
 } from '../lib/newsletter';
 import { verifyTurnstile } from '../lib/turnstile';
+import { apiError, type ErrorContext, internalError, invalidRequest } from '../lib/errors';
+
+function accountNotFound(c: ErrorContext) {
+  return apiError(c, {
+    code: 'account_not_found',
+    error: 'User account not found. Log in again.',
+    status: 404,
+  });
+}
 
 const auth = new Hono<{ Bindings: Env; Variables: Variables }>();
 const REFRESH_TOKEN_TTL_SECONDS = 365 * 24 * 60 * 60;
@@ -113,11 +124,22 @@ function base64NonEmpty(label: string) {
   });
 }
 
+// BATCH-005: the size of each suite's public key.
+const xwingPubKey = base64Bytes(1216, 'xwing_pub_key');
+const encryptedXWingPrivKey = base64NonEmpty('encrypted_xwing_priv_key');
+
 const keyMaterialSchema = z.object({
   password_auth: base64Bytes(32, 'password_auth'),
   password_salt: base64Bytes(CURRENT_HASH_PARAMS.salt_length, 'password_salt'),
   pub_key: base64Bytes(32, 'pub_key'),
   encrypted_priv_key: base64NonEmpty('encrypted_priv_key'),
+  xwing_pub_key: xwingPubKey,
+  encrypted_xwing_priv_key: encryptedXWingPrivKey,
+});
+
+const loginKeyMaterialSchema = z.object({
+  xwing_pub_key: xwingPubKey.optional(),
+  encrypted_xwing_priv_key: encryptedXWingPrivKey.optional(),
 });
 
 const changePasswordMaterialSchema = z.object({
@@ -125,14 +147,8 @@ const changePasswordMaterialSchema = z.object({
   password_auth: base64Bytes(32, 'password_auth'),
   password_salt: base64Bytes(CURRENT_HASH_PARAMS.salt_length, 'password_salt'),
   encrypted_priv_key: base64NonEmpty('encrypted_priv_key'),
+  encrypted_xwing_priv_key: encryptedXWingPrivKey.optional(),
 });
-
-function invalidRequestData(
-  c: Context<{ Bindings: Env; Variables: Variables }>,
-  error: z.ZodError,
-) {
-  return c.json({ error: 'Invalid request data', details: z.treeifyError(error) }, 400);
-}
 
 async function createSession(
   c: Context<{ Bindings: Env; Variables: Variables }>,
@@ -351,19 +367,21 @@ auth.post('/signup-request', validateZ('json', signupRequestSchema), async (c) =
       c.req.header('CF-Connecting-IP'),
     ))
   ) {
-    return c.json(
-      {
-        error: 'We could not verify that you are human. Reload the page and try again.',
-        code: 'turnstile_failed',
-      },
-      403,
-    );
+    return apiError(c, {
+      code: 'turnstile_failed',
+      error: 'We could not verify that you are human. Reload the page and try again.',
+      status: 403,
+    });
   }
 
   // API-009: checked before the account lookup so the answer is the same
   // whether or not the address has an account.
   if (await findPermanentEmailBounce(c.env.DB, normalizedEmail)) {
-    return c.json({ error: EMAIL_BOUNCED_ERROR, code: 'email_bounced' }, 422);
+    return apiError(c, {
+      code: 'email_bounced',
+      error: EMAIL_BOUNCED_ERROR,
+      status: 422,
+    });
   }
 
   const existingUser = await findUserByEmail(c.env.DB, normalizedEmail);
@@ -402,12 +420,20 @@ auth.post('/signup/validate', validateZ('json', signupValidateSchema), async (c)
   const record = await getValidTokenRecord(c.env.DB, token, 'signup');
 
   if (!record) {
-    return c.json({ error: 'Invalid or expired verification token' }, 400);
+    return apiError(c, {
+      code: 'invalid_token',
+      error: 'Invalid or expired verification token. Request a new link and try again.',
+      status: 400,
+    });
   }
 
   const existingUser = await findUserByEmail(c.env.DB, record.email);
   if (existingUser) {
-    return c.json({ error: 'Invalid or expired verification token' }, 400);
+    return apiError(c, {
+      code: 'invalid_token',
+      error: 'Invalid or expired verification token. Request a new link and try again.',
+      status: 400,
+    });
   }
 
   return c.json({ email: record.email });
@@ -420,6 +446,8 @@ auth.post('/signup', validateZ('json', signupSchema), async (c) => {
     password_salt,
     pub_key,
     encrypted_priv_key,
+    xwing_pub_key,
+    encrypted_xwing_priv_key,
     name,
     newsletter_opt_in,
     timezone,
@@ -427,7 +455,11 @@ auth.post('/signup', validateZ('json', signupSchema), async (c) => {
 
   const record = await getValidTokenRecord(c.env.DB, verification_token, 'signup');
   if (!record) {
-    return c.json({ error: 'Invalid or expired verification token' }, 400);
+    return apiError(c, {
+      code: 'invalid_token',
+      error: 'Invalid or expired verification token. Request a new link and try again.',
+      status: 400,
+    });
   }
 
   const normalizedEmail = record.email;
@@ -438,7 +470,11 @@ auth.post('/signup', validateZ('json', signupSchema), async (c) => {
     // /signup-request already notified the account owner, so just burn the
     // token and report the same generic failure — no fresh leak here.
     await consumeEmailToken(c.env.DB, record, Date.now());
-    return c.json({ error: 'Invalid or expired verification token' }, 400);
+    return apiError(c, {
+      code: 'invalid_token',
+      error: 'Invalid or expired verification token. Request a new link and try again.',
+      status: 400,
+    });
   }
 
   const decoded = keyMaterialSchema.safeParse({
@@ -446,9 +482,11 @@ auth.post('/signup', validateZ('json', signupSchema), async (c) => {
     password_salt,
     pub_key,
     encrypted_priv_key,
+    xwing_pub_key,
+    encrypted_xwing_priv_key,
   });
   if (!decoded.success) {
-    return invalidRequestData(c, decoded.error);
+    return invalidRequest(c, decoded.error);
   }
 
   const userId = uuidv4();
@@ -462,6 +500,8 @@ auth.post('/signup', validateZ('json', signupSchema), async (c) => {
     passwordParamsVersion: HASH_PARAMS_VERSION,
     pub_key: decoded.data.pub_key,
     encrypted_priv_key: decoded.data.encrypted_priv_key,
+    xwing_pub_key: decoded.data.xwing_pub_key,
+    encrypted_xwing_priv_key: decoded.data.encrypted_xwing_priv_key,
     name,
     email_verified: true,
     timezone: isValidTimezone(timezone) ? timezone : undefined,
@@ -491,10 +531,18 @@ auth.post('/signup', validateZ('json', signupSchema), async (c) => {
 
 auth.post('/login', validateZ('json', loginSchema), async (c) => {
   const { email, password_auth, timezone } = c.req.valid('json');
+  const keys = loginKeyMaterialSchema.safeParse(c.req.valid('json'));
+  if (!keys.success) {
+    return invalidRequest(c, keys.error);
+  }
   const result = await verifyUserCredentials(c.env.DB, email, password_auth);
 
   if (result.status === 'invalid') {
-    return c.json({ error: 'Invalid email or password' }, 401);
+    return apiError(c, {
+      code: 'invalid_credentials',
+      error: 'Wrong email or password.',
+      status: 401,
+    });
   }
 
   if (result.status === 'unverified') {
@@ -506,6 +554,15 @@ auth.post('/login', validateZ('json', loginSchema), async (c) => {
   // API-016: an unknown timezone is ignored rather than failing the login.
   if (isValidTimezone(timezone)) {
     await updateUser(c.env.DB, user.id, { settings: { timezone } });
+  }
+
+  // API-016: gives an account from before X-Wing its key, now that the password is proven.
+  const { xwing_pub_key, encrypted_xwing_priv_key } = keys.data;
+  if (xwing_pub_key && encrypted_xwing_priv_key) {
+    await addXWingKeyIfMissing(c.env.DB, user.id, user.password_hash, {
+      xwing_pub_key,
+      encrypted_xwing_priv_key,
+    });
   }
 
   await fillNewsletterLocation(c.env, user.email, requestLocation(c.req.raw));
@@ -536,7 +593,7 @@ auth.post('/logout', async (c) => {
   deleteCookie(c, 'refresh_token', { path: '/' });
   // API-018: the session is still valid, so this is not a successful logout.
   if (deleteFailed) {
-    return c.json({ error: 'Internal server error' }, 500);
+    return internalError(c);
   }
   return c.body(null, 204);
 });
@@ -545,7 +602,7 @@ auth.get('/user', authenticateWebSession(), async (c) => {
   const user = await findUserById(c.env.DB, c.get('sub'));
 
   if (!user) {
-    return c.json({ error: 'User account not found' }, 404);
+    return accountNotFound(c);
   }
 
   return c.json(
@@ -561,7 +618,20 @@ auth.patch('/user', authenticateWebSession(), validateZ('json', updateUserSchema
   const user = await findUserById(c.env.DB, userId);
 
   if (!user) {
-    return c.json({ error: 'User account not found' }, 404);
+    return accountNotFound(c);
+  }
+
+  // API-020: a new domain must have a website, or no device check on it would ever alert.
+  if (
+    dns_filter_domain &&
+    dns_filter_domain !== user.dns_filter_domain &&
+    !(await servesHttps(dns_filter_domain))
+  ) {
+    return apiError(c, {
+      code: 'invalid_dns_filter_domain',
+      error: `Virtue could not open https://${dns_filter_domain}. Use a domain with a working website, such as example.net.`,
+      status: 400,
+    });
   }
 
   await updateUser(c.env.DB, userId, { name, settings, dns_filter_domain });
@@ -631,17 +701,30 @@ auth.post(
     const userId = c.get('sub');
     const decoded = changePasswordMaterialSchema.safeParse(c.req.valid('json'));
     if (!decoded.success) {
-      return invalidRequestData(c, decoded.error);
+      return invalidRequest(c, decoded.error);
     }
 
     const sessionUser = await findUserById(c.env.DB, userId);
     const user = sessionUser && (await findUserByEmail(c.env.DB, sessionUser.email));
     if (!user) {
-      return c.json({ error: 'User account not found' }, 404);
+      return accountNotFound(c);
     }
 
     if (!(await verifyPasswordAuth(decoded.data.current_password_auth, user.password_hash))) {
-      return c.json({ error: 'Current password is incorrect' }, 403);
+      return apiError(c, {
+        code: 'incorrect_password',
+        error: 'Current password is incorrect. Check it and try again.',
+        status: 403,
+      });
+    }
+
+    // API-050: without it, that private key would stay under the old password and be lost.
+    if (user.xwing_pub_key && !decoded.data.encrypted_xwing_priv_key) {
+      return apiError(c, {
+        code: 'stale_key_material',
+        error: 'Reload this page, then change your password again.',
+        status: 400,
+      });
     }
 
     const changed = await changeUserPassword(c.env.DB, userId, {
@@ -650,11 +733,16 @@ auth.post(
       password_salt: decoded.data.password_salt,
       password_params_version: HASH_PARAMS_VERSION,
       encrypted_priv_key: decoded.data.encrypted_priv_key,
+      encrypted_xwing_priv_key: user.xwing_pub_key ? decoded.data.encrypted_xwing_priv_key! : null,
       keep_refresh_token_hash: c.get('sessionTokenHash'),
     });
     if (!changed) {
       // Another request changed the password between our check and the update.
-      return c.json({ error: 'Current password is incorrect' }, 403);
+      return apiError(c, {
+        code: 'incorrect_password',
+        error: 'Current password is incorrect. Check it and try again.',
+        status: 403,
+      });
     }
 
     try {
@@ -673,11 +761,15 @@ auth.delete('/user', authenticateWebSession(), validateZ('query', deleteUserSche
   const user = await findUserById(c.env.DB, userId);
 
   if (!user) {
-    return c.json({ error: 'User account not found' }, 404);
+    return accountNotFound(c);
   }
 
   if (confirm_email.trim().toLowerCase() !== user.email) {
-    return c.json({ error: 'Confirmation email does not match your account email' }, 400);
+    return apiError(c, {
+      code: 'email_mismatch',
+      error: 'Confirmation email does not match your account email. Type it again.',
+      status: 400,
+    });
   }
 
   // R2 batch blobs age out via a bucket lifecycle rule independent of D1 row
@@ -702,7 +794,11 @@ auth.post('/email-verification/validate', validateZ('json', verifyEmailSchema), 
   const record = await getValidTokenRecord(c.env.DB, token, purpose);
 
   if (!record || !record.user_id) {
-    return c.json({ error: 'Invalid or expired token' }, 400);
+    return apiError(c, {
+      code: 'invalid_token',
+      error: 'Invalid or expired token. Request a new one and try again.',
+      status: 400,
+    });
   }
 
   const userId = record.user_id;
@@ -712,7 +808,11 @@ auth.post('/email-verification/validate', validateZ('json', verifyEmailSchema), 
     if (existingUser && existingUser.id !== userId) {
       await consumeEmailToken(c.env.DB, record, Date.now());
       await sendEmailInUseNotice(c, existingUser);
-      return c.json({ error: 'Invalid or expired token' }, 400);
+      return apiError(c, {
+        code: 'invalid_token',
+        error: 'Invalid or expired token. Request a new one and try again.',
+        status: 400,
+      });
     }
 
     await updateUser(c.env.DB, userId, {
@@ -766,12 +866,20 @@ auth.post('/password-reset/validate', validateZ('json', passwordResetValidateSch
   const record = await getValidTokenRecord(c.env.DB, token, 'password_reset');
 
   if (!record || !record.user_id) {
-    return c.json({ error: 'Invalid or expired token' }, 400);
+    return apiError(c, {
+      code: 'invalid_token',
+      error: 'Invalid or expired token. Request a new one and try again.',
+      status: 400,
+    });
   }
 
   const user = await findUserById(c.env.DB, record.user_id);
   if (!user) {
-    return c.json({ error: 'Invalid or expired token' }, 400);
+    return apiError(c, {
+      code: 'invalid_token',
+      error: 'Invalid or expired token. Request a new one and try again.',
+      status: 400,
+    });
   }
 
   return c.json({
@@ -781,16 +889,32 @@ auth.post('/password-reset/validate', validateZ('json', passwordResetValidateSch
 });
 
 auth.post('/password-reset/finalize', validateZ('json', passwordResetSchema), async (c) => {
-  const { token, password_auth, password_salt, pub_key, encrypted_priv_key } = c.req.valid('json');
+  const {
+    token,
+    password_auth,
+    password_salt,
+    pub_key,
+    encrypted_priv_key,
+    xwing_pub_key,
+    encrypted_xwing_priv_key,
+  } = c.req.valid('json');
   const record = await getValidTokenRecord(c.env.DB, token, 'password_reset');
 
   if (!record || !record.user_id) {
-    return c.json({ error: 'Invalid or expired token' }, 400);
+    return apiError(c, {
+      code: 'invalid_token',
+      error: 'Invalid or expired token. Request a new one and try again.',
+      status: 400,
+    });
   }
 
   const user = await findUserById(c.env.DB, record.user_id);
   if (!user) {
-    return c.json({ error: 'Invalid or expired token' }, 400);
+    return apiError(c, {
+      code: 'invalid_token',
+      error: 'Invalid or expired token. Request a new one and try again.',
+      status: 400,
+    });
   }
 
   const decoded = keyMaterialSchema.safeParse({
@@ -798,9 +922,11 @@ auth.post('/password-reset/finalize', validateZ('json', passwordResetSchema), as
     password_salt,
     pub_key,
     encrypted_priv_key,
+    xwing_pub_key,
+    encrypted_xwing_priv_key,
   });
   if (!decoded.success) {
-    return invalidRequestData(c, decoded.error);
+    return invalidRequest(c, decoded.error);
   }
 
   await updateUser(c.env.DB, record.user_id, {
@@ -809,6 +935,8 @@ auth.post('/password-reset/finalize', validateZ('json', passwordResetSchema), as
     password_params_version: HASH_PARAMS_VERSION,
     pub_key: decoded.data.pub_key,
     encrypted_priv_key: decoded.data.encrypted_priv_key,
+    xwing_pub_key: decoded.data.xwing_pub_key,
+    encrypted_xwing_priv_key: decoded.data.encrypted_xwing_priv_key,
   });
   await consumeEmailToken(c.env.DB, record, Date.now());
 

@@ -16,7 +16,9 @@ CLIENT-029).
 - `Virtue.WindowsApp.Core/`: interop, tray controller, view model and policies, kept free of
   WinRT so they can be unit-tested.
 - `Virtue.WindowsApp.Tests/`: tests for `Virtue.WindowsApp.Core`.
-- `scripts/build-msix.ps1`: builds and packages the MSIX on Windows.
+- `scripts/build-msix.ps1`: builds and packages the MSIX on Windows. It needs the Rust part of the
+  third party notices (`just notices windows`, CLIENT-038) and adds the NuGet part itself
+  (`scripts/build-notices.ps1`); `scripts/check-notices.ps1` checks an MSIX has the file.
 - `scripts/remote-windows-build.sh`: runs the build in the VM from Linux.
 
 ## Build from Linux (the usual way)
@@ -77,14 +79,15 @@ reach the database. [DESIGN.md](DESIGN.md#integration-test) explains how it driv
 
 ## Files on a running machine
 
-Everything lives under `%PROGRAMDATA%\Virtue`, shared by every Windows account on the PC
-(CLIENT-002):
+Everything lives in the package's own folder for each Windows user,
+`%LOCALAPPDATA%\Packages\<package family name>\LocalState\Virtue`, which Windows deletes when
+Virtue is uninstalled (CLIENT-002). An unpackaged or dev run uses `%PROGRAMDATA%\Virtue`, which
+is also where earlier versions kept it; the first launch of a newer version moves it.
 
 | File                          | What                                         |
 | ----------------------------- | -------------------------------------------- |
 | `data\event_state.json`       | The core's state (CORE-016)                  |
 | `data\logs\virtue.<date>.log` | The core's daily diagnostic log              |
-| `config\ui_state.json`        | The remembered sign-in email                 |
 | `ui-startup.log`              | The app's own log: startup and Store updates |
 
 ## Troubleshooting

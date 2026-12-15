@@ -2,6 +2,9 @@ package org.virtueinitiative.virtue
 
 import android.Manifest
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Paint
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -12,6 +15,7 @@ import android.text.SpannableString
 import android.text.Spannable
 import android.text.format.DateUtils
 import android.text.style.ForegroundColorSpan
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -23,7 +27,10 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.core.widget.doAfterTextChanged
@@ -60,16 +67,12 @@ private object Session {
     var detailsMessage: String? = null
     var sendingReport = false
     var reportError: String? = null
-    var installing = false
 }
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
 
-    private enum class Screen { HOME, SETUP_STEPS, STATUS_DETAILS, MONITORS, REPORT }
-
-    /** The one thing Home shows, chosen by the headline state (CLIENT-030). */
-    private enum class State { A11Y_OFF, SIGNED_OUT, PAUSED, ACTIVE, WAITING, NOT_RUNNING }
+    private enum class Screen { HOME, SETUP_STEPS, STATUS_DETAILS, MONITORS, REPORT, LICENSES }
 
     private var screen = Screen.HOME
     private var lastHomeKey: String? = null
@@ -79,9 +82,12 @@ class MainActivity : AppCompatActivity() {
     // user typed lives here rather than in the views.
     private var emailDraft = ""
     private var deviceDraft = ""
+    // CLIENT-034: the "Custom server URL" box and the Advanced section holding
+    // it. A null draft means the form starts from the last sign-in.
+    private var serverDraft: String? = null
+    private var signInAdvancedOpen = false
     private var loginErrorView: TextView? = null
     private var loginButton: com.google.android.material.button.MaterialButton? = null
-    private var installButton: com.google.android.material.button.MaterialButton? = null
 
     // Report an Issue form state. A null email means the form was not touched
     // yet, so it starts from the account's email.
@@ -102,7 +108,8 @@ class MainActivity : AppCompatActivity() {
     // prompts never stack.
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { requestBatteryExemption() }
+    ) { if (askBatteryNext) requestBatteryExemption() }
+    private var askBatteryNext = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -122,17 +129,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         KeepAliveWorker.schedule(this)
-        AppUpdater.checkSoon(this)
         showScreen(screen)
-        handleIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_SCREEN, screen.name)
         outState.putBoolean(KEY_ADVANCED_OPEN, advancedOpen)
+        outState.putBoolean(KEY_SIGN_IN_ADVANCED_OPEN, signInAdvancedOpen)
         outState.putString(KEY_EMAIL, emailDraft)
         outState.putString(KEY_DEVICE, deviceDraft)
+        outState.putString(KEY_SERVER, serverDraft)
         outState.putString(KEY_REPORT_MESSAGE, reportMessageDraft)
         outState.putString(KEY_REPORT_EMAIL, reportEmailDraft)
         outState.putBoolean(KEY_REPORT_LOGS, reportLogsDraft)
@@ -141,8 +148,10 @@ class MainActivity : AppCompatActivity() {
     private fun restoreState(saved: Bundle) {
         screen = saved.getString(KEY_SCREEN)?.let { name -> Screen.entries.find { it.name == name } } ?: Screen.HOME
         advancedOpen = saved.getBoolean(KEY_ADVANCED_OPEN)
+        signInAdvancedOpen = saved.getBoolean(KEY_SIGN_IN_ADVANCED_OPEN)
         emailDraft = saved.getString(KEY_EMAIL).orEmpty()
         deviceDraft = saved.getString(KEY_DEVICE).orEmpty()
+        serverDraft = saved.getString(KEY_SERVER)
         reportMessageDraft = saved.getString(KEY_REPORT_MESSAGE).orEmpty()
         reportEmailDraft = saved.getString(KEY_REPORT_EMAIL)
         reportLogsDraft = saved.getBoolean(KEY_REPORT_LOGS, true)
@@ -154,42 +163,12 @@ class MainActivity : AppCompatActivity() {
         if (isFinishing) Session.passwordDraft = ""
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleIntent(intent)
-    }
-
-    private fun handleIntent(intent: Intent?) {
-        if (intent?.action == AppUpdater.ACTION_INSTALL_UPDATE) {
-            // Consume it so a rotation or recreation doesn't start a second install.
-            intent.action = null
-            installUpdate()
-        }
-    }
-
-    private fun installUpdate() {
-        // Each call commits its own install session, so a double tap would
-        // show two prompts.
-        if (Session.installing) return
-        Session.installing = true
-        installButton?.isEnabled = false
-        val app = applicationContext
-        Session.scope.launch {
-            val started = withContext(Dispatchers.IO) { AppUpdater.installReadyUpdate(app) }
-            Session.installing = false
-            Session.activity?.apply {
-                installButton?.isEnabled = true
-                if (!started) refreshUi()
-            }
-        }
-    }
-
     // Home follows the monitoring state while it is on screen, so "Waiting for
     // first capture" turns into "Monitoring active" without leaving the app.
     // Status Details polls too, so its relative ages (CLIENT-007) keep counting.
     private val homePoll = object : Runnable {
         override fun run() {
+            // Status Details also picks up the test screenshot button following Accessibility (CLIENT-008).
             if (screen == Screen.HOME || screen == Screen.STATUS_DETAILS) refreshUi()
             binding.root.postDelayed(this, 3000)
         }
@@ -197,18 +176,25 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        AppUpdater.uiVisible = true
+        // The instance on screen is the one results must reach. Another
+        // instance being created and destroyed meanwhile would otherwise
+        // leave Session.activity null here, and a sign-in or test screenshot
+        // would finish into nothing (#874).
+        Session.activity = this
         binding.root.postDelayed(homePoll, 3000)
     }
 
     override fun onStop() {
         super.onStop()
-        AppUpdater.uiVisible = false
         binding.root.removeCallbacks(homePoll)
     }
 
     override fun onResume() {
         super.onResume()
+        // The user may be back from allowing notifications, and the service
+        // may have stopped meanwhile. A start from the front is allowed, and
+        // the service posts the notification again if Android dropped it (CLIENT-030).
+        if (signedIn(statusJson())) ScreenshotService.start(this)
         refreshUi()
         // Re-check after short delay in case the accessibility service just connected
         binding.root.postDelayed({ refreshUi() }, 600)
@@ -263,19 +249,25 @@ class MainActivity : AppCompatActivity() {
             toolbar.menu.findItem(R.id.menu_sign_out).title = tinted(getString(R.string.btn_sign_out), R.color.bad)
             toolbar.menu.findItem(R.id.menu_build).title =
                 tinted(getString(R.string.menu_build, BuildConfig.VIRTUE_BUILD_LABEL), R.color.ink_3)
-            toolbar.menu.findItem(R.id.menu_sign_out).isVisible = signedIn(statusJson())
+            showAccountItems(signedIn(statusJson()))
         } else {
             brandView.visibility = View.GONE
             toolbar.title = when (screen) {
                 Screen.SETUP_STEPS -> getString(R.string.menu_setup_steps)
                 Screen.STATUS_DETAILS -> getString(R.string.btn_status_details)
                 Screen.MONITORS -> getString(R.string.menu_what_virtue_monitors)
+                Screen.LICENSES -> getString(R.string.menu_licenses)
                 else -> getString(R.string.btn_report_bug)
             }
             toolbar.setNavigationIcon(R.drawable.ic_arrow_back)
             toolbar.setNavigationContentDescription(R.string.nav_back)
             toolbar.setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
         }
+    }
+
+    private fun showAccountItems(signedIn: Boolean) {
+        binding.toolbar.menu.findItem(R.id.menu_sign_out)?.isVisible = signedIn
+        binding.toolbar.menu.findItem(R.id.menu_delete_account)?.isVisible = signedIn
     }
 
     private fun tinted(text: String, color: Int) = SpannableString(text).apply {
@@ -288,7 +280,13 @@ class MainActivity : AppCompatActivity() {
             R.id.menu_status_details -> showScreen(Screen.STATUS_DETAILS)
             R.id.menu_what_virtue_monitors -> showScreen(Screen.MONITORS)
             R.id.menu_report_issue -> showScreen(Screen.REPORT)
+            R.id.menu_licenses -> showScreen(Screen.LICENSES)
             R.id.menu_sign_out -> logout()
+            // Deletion is in the web app's Settings, and Google Play requires
+            // a way to reach it from the app (CLIENT-037).
+            R.id.menu_delete_account -> runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webAppUrl(statusJson(), "/settings"))))
+            }
             else -> return false
         }
         return true
@@ -327,7 +325,7 @@ class MainActivity : AppCompatActivity() {
     // ---- Rendering --------------------------------------------------------
 
     private fun refreshUi() {
-        if (screen == Screen.REPORT || screen == Screen.MONITORS) return
+        if (screen == Screen.REPORT || screen == Screen.MONITORS || screen == Screen.LICENSES) return
         val y = binding.scroll.scrollY
         render()
         if (y > 0) binding.scroll.post { binding.scroll.scrollTo(0, y) }
@@ -337,50 +335,53 @@ class MainActivity : AppCompatActivity() {
         if (screen != Screen.HOME) lastHomeKey = null
         detailsMessageView = null
         testButton = null
+        // Licenses has its own list in place of the scrolling content.
+        binding.scroll.visibility = if (screen == Screen.LICENSES) View.GONE else View.VISIBLE
+        binding.licenses.visibility = if (screen == Screen.LICENSES) View.VISIBLE else View.GONE
         when (screen) {
             Screen.HOME -> renderHome()
             Screen.SETUP_STEPS -> renderSetupSteps()
             Screen.STATUS_DETAILS -> renderStatusDetails()
             Screen.MONITORS -> renderMonitors()
             Screen.REPORT -> renderReport()
+            Screen.LICENSES -> renderLicenses()
         }
     }
 
     private fun statusJson(): JSONObject =
-        runCatching { JSONObject(NativeBridge.nativeGetStatusJson()) }.getOrElse { JSONObject() }
+        NativeBridge.status()
 
     private fun lastScreenshotMs(json: JSONObject): Long = json.optLong("last_screenshot_at_ms", 0)
 
-    // Read from the status snapshot, which is held in memory. Home polls this,
-    // and nativeIsLoggedIn parses the whole state file on each call.
+    // Read from the status snapshot the core holds in memory, which Home polls.
     private fun signedIn(json: JSONObject): Boolean = json.optBoolean("is_authenticated", false)
 
-    private fun currentState(json: JSONObject = statusJson()): State {
-        val connected = VirtueAccessibilityService.isConnected()
-        return when {
-            !connected -> State.A11Y_OFF
-            !signedIn(json) -> State.SIGNED_OUT
-            VirtueAccessibilityService.isPaused() -> State.PAUSED
-            VirtueAccessibilityService.isEnabled() ->
-                if (lastScreenshotMs(json) > 0) State.ACTIVE else State.WAITING
-            else -> State.NOT_RUNNING
-        }
-    }
+    // The pause lives in the core and outlasts the app (CORE-033).
+    private fun paused(json: JSONObject): Boolean = json.optBoolean("monitoring_stopped", false)
 
-    private fun headline(state: State): String = getString(
+    // The core picks the headline's row (CORE-010); only Accessibility and the loop are ours.
+    // No status at all reads as signed out, as it did before the core reported a headline.
+    private fun currentState(json: JSONObject = statusJson()): HomeHeadline = HomeHeadline.of(
+        accessibilityConnected = VirtueAccessibilityService.isConnected(),
+        coreHeadline = json.optString("headline", "signed_out"),
+        loopRunning = VirtueAccessibilityService.isLoopRunning(),
+    )
+
+    private fun headline(state: HomeHeadline): String = getString(
         when (state) {
-            State.A11Y_OFF -> R.string.status_a11y_off
-            State.SIGNED_OUT -> R.string.status_signed_out
-            State.PAUSED -> R.string.status_paused
-            State.ACTIVE -> R.string.status_monitoring
-            State.WAITING, State.NOT_RUNNING -> R.string.status_waiting
+            HomeHeadline.A11Y_OFF -> R.string.status_a11y_off
+            HomeHeadline.SIGNED_OUT -> R.string.status_signed_out
+            HomeHeadline.PAUSED -> R.string.status_paused
+            HomeHeadline.NEEDS_ATTENTION -> R.string.status_needs_attention
+            HomeHeadline.ACTIVE -> R.string.status_monitoring
+            HomeHeadline.WAITING, HomeHeadline.NOT_RUNNING -> R.string.status_waiting
         }
     )
 
-    private fun tone(state: State): Tone = when (state) {
-        State.A11Y_OFF -> Tone.BAD
-        State.SIGNED_OUT -> Tone.NEUTRAL
-        State.ACTIVE -> Tone.GOOD
+    private fun tone(state: HomeHeadline): Tone = when (state) {
+        HomeHeadline.A11Y_OFF, HomeHeadline.NEEDS_ATTENTION -> Tone.BAD
+        HomeHeadline.SIGNED_OUT -> Tone.NEUTRAL
+        HomeHeadline.ACTIVE -> Tone.GOOD
         else -> Tone.WARN
     }
 
@@ -394,31 +395,27 @@ class MainActivity : AppCompatActivity() {
         val content = binding.content
         val json = statusJson()
         val state = currentState(json)
-        binding.toolbar.menu.findItem(R.id.menu_sign_out)?.isVisible = signedIn(json)
+        showAccountItems(signedIn(json))
 
         // The sign-in form keeps focus and the keyboard while the user types, so
         // a refresh that changes nothing must not rebuild it. Only the guide
         // shows the permissions, so nothing else pays for asking Android.
-        val partners = if (json.isNull("partner_count")) 0 else json.optInt("partner_count", 0)
-        val permissions = state == State.A11Y_OFF && AccessibilitySetupGuide.permissionsGranted(this)
-        val key = "${state.name}/$permissions/${lastScreenshotMs(json)}/${partners > 0}/${AppUpdater.readyVersion(this)}"
+        val permissions = state == HomeHeadline.A11Y_OFF && AccessibilitySetupGuide.permissionsGranted(this)
+        val focus = HomeFocus.of(
+            accessibilityConnected = state != HomeHeadline.A11Y_OFF,
+            signedIn = signedIn(json),
+            notificationsEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled(),
+        )
+        val key = homeScreenKey("${state.name}/${focus.name}", json, permissions)
         if (lastHomeKey == key && content.childCount > 0) return
         lastHomeKey = key
 
         content.removeAllViews()
         loginErrorView = null
         loginButton = null
-        installButton = null
 
-        AppUpdater.readyVersion(this)?.let { version ->
-            val install = tonalButton(getString(R.string.btn_install_update, version)) { installUpdate() }
-            install.isEnabled = !Session.installing
-            installButton = install
-            content.addView(install.topMargin(8))
-        }
-
-        when (state) {
-            State.A11Y_OFF -> {
+        when (focus) {
+            HomeFocus.SETUP_GUIDE -> {
                 val guide = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(
@@ -426,19 +423,30 @@ class MainActivity : AppCompatActivity() {
                     ).apply { topMargin = dp(8) }
                 }
                 content.addView(guide)
-                AccessibilitySetupGuide.renderGuide(this, guide, ::handleGuideAction)
+                AccessibilitySetupGuide.renderGuide(this, guide, ::handleGuideAction, ::onConsentChanged)
             }
-            State.SIGNED_OUT -> renderSignIn(content)
-            else -> renderStatusFocus(content, state, json)
+            HomeFocus.ALLOW_NOTIFICATIONS -> renderAllowNotifications(content)
+            HomeFocus.SIGN_IN -> renderSignIn(content)
+            HomeFocus.STATUS -> renderStatusFocus(content, state, json)
         }
     }
 
-    private fun renderStatusFocus(content: LinearLayout, state: State, json: JSONObject) {
+    /** Signed out with notifications off: sign-in waits for them (CLIENT-030). */
+    private fun renderAllowNotifications(content: LinearLayout) {
+        content.addView(text(getString(R.string.allow_notifications_title), 26f, bold = true).apply {
+            ViewCompat.setAccessibilityHeading(this, true)
+        }.topMargin(24))
+        content.addView(text(getString(R.string.allow_notifications_body), 16f, R.color.ink_3).topMargin(8))
+        content.addView(filledButton(getString(R.string.btn_allow_notifications)) { requestNotifications() }.topMargin(28))
+    }
+
+    private fun renderStatusFocus(content: LinearLayout, state: HomeHeadline, json: JSONObject) {
         val (icon, sentence) = when (state) {
-            State.ACTIVE -> R.drawable.ic_ring_check to
+            HomeHeadline.ACTIVE -> R.drawable.ic_ring_check to
                 getString(R.string.sentence_active, formatClock(lastScreenshotMs(json)))
-            State.WAITING -> R.drawable.ic_ring_dots to getString(R.string.sentence_waiting)
-            State.NOT_RUNNING -> R.drawable.ic_ring_dots to getString(R.string.sentence_not_running)
+            HomeHeadline.WAITING -> R.drawable.ic_ring_dots to getString(R.string.sentence_waiting)
+            HomeHeadline.NEEDS_ATTENTION -> R.drawable.ic_ring_alert to getString(R.string.sentence_needs_attention)
+            HomeHeadline.NOT_RUNNING -> R.drawable.ic_ring_dots to getString(R.string.sentence_not_running)
             else -> R.drawable.ic_ring_pause to getString(R.string.sentence_paused)
         }
         content.addView(statusRing(tone(state), icon).topMargin(24))
@@ -448,7 +456,8 @@ class MainActivity : AppCompatActivity() {
         }.topMargin(20))
         content.addView(text(sentence, 16f, R.color.ink_3).apply { gravity = Gravity.CENTER }.topMargin(8))
 
-        val running = state == State.ACTIVE || state == State.WAITING
+        val running = state == HomeHeadline.ACTIVE || state == HomeHeadline.WAITING ||
+            state == HomeHeadline.NEEDS_ATTENTION
         if (running) {
             val partners = if (json.isNull("partner_count")) 0 else json.optInt("partner_count", 0)
             content.addView(
@@ -456,15 +465,64 @@ class MainActivity : AppCompatActivity() {
                     getString(if (partners > 0) R.string.btn_add_more_partners else R.string.btn_add_partners)
                 ) {
                     // Partners are managed in the web app, not from this client.
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://app.virtueinitiative.org/partners")))
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webAppUrl(json, "/partners"))))
                 }.topMargin(28)
             )
+            if (state == HomeHeadline.NEEDS_ATTENTION) {
+                content.addView(tonalButton(getString(R.string.btn_report_bug)) { showScreen(Screen.REPORT) }.topMargin(12))
+            }
             content.addView(tonalButton(getString(R.string.btn_pause_monitoring)) { toggleMonitoring() }.topMargin(12))
         } else {
             content.addView(
                 filledButton(getString(R.string.btn_resume_monitoring)) { toggleMonitoring() }.topMargin(28)
             )
         }
+
+        // CLIENT-033: below the main actions, while signed in.
+        Announcement.fromStatus(json)?.let { content.addView(announcementView(it).topMargin(20)) }
+    }
+
+    // CLIENT-033: info reads as a small link (or muted text without one);
+    // warning and urgent sit on an orange or red background. With a url,
+    // tapping it opens the url.
+    private fun announcementView(announcement: Announcement): TextView {
+        val open: (() -> Unit)? = announcement.url?.let { url ->
+            {
+                // A monitored phone may have no browser at all; a tap must not crash the app.
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (e: android.content.ActivityNotFoundException) {
+                    android.util.Log.w("MainActivity", "no app can open the announcement link", e)
+                }
+            }
+        }
+        val view = when {
+            announcement.prominent -> text(announcement.message, 15f, android.R.color.white, bold = true).apply {
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(8).toFloat()
+                    setColor(
+                        color(
+                            if (announcement.level == Announcement.Level.URGENT) R.color.announcement_urgent
+                            else R.color.announcement_warning
+                        )
+                    )
+                }
+                if (open != null) {
+                    paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { open() }
+                }
+            }
+            open != null -> linkText(announcement.message, onClick = open).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                paintFlags = paintFlags or Paint.UNDERLINE_TEXT_FLAG
+            }
+            else -> text(announcement.message, 14f, R.color.ink_3)
+        }
+        if (!announcement.prominent) view.gravity = Gravity.CENTER
+        return view
     }
 
     // ---- Sign in ----------------------------------------------------------
@@ -523,7 +581,7 @@ class MainActivity : AppCompatActivity() {
         )
         passwordLayout.endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
         val (deviceLayout, device) = outlinedField(
-            getString(R.string.device_name_hint_default, deviceName()),
+            getString(R.string.device_name_hint_default, androidDeviceName()),
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS,
             EditorInfo.IME_ACTION_DONE,
             null,
@@ -541,20 +599,69 @@ class MainActivity : AppCompatActivity() {
         content.addView(passwordLayout)
         content.addView(deviceLayout)
 
+        // CLIENT-034: the server is chosen here and nowhere else, so it can
+        // only change by signing out first. It sits under Advanced so most
+        // users never see it.
+        if (serverDraft == null) {
+            val remembered = rememberedServer(statusJson())
+            serverDraft = remembered.orEmpty()
+            signInAdvancedOpen = remembered != null
+        }
+        val (serverLayout, server) = outlinedField(
+            getString(R.string.custom_server_hint),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+            EditorInfo.IME_ACTION_DONE,
+            null,
+        )
+        val signUp = linkText(getString(R.string.btn_sign_up)) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$DEFAULT_WEB_APP_URL/signup")))
+        }.apply { gravity = Gravity.CENTER }
+        // A custom server's accounts are made on its own website.
+        fun showSignUp() {
+            signUp.visibility = if (serverDraft.isNullOrBlank()) View.VISIBLE else View.GONE
+        }
+        fun showDeviceAction() {
+            device.imeOptions = if (signInAdvancedOpen) EditorInfo.IME_ACTION_NEXT else EditorInfo.IME_ACTION_DONE
+        }
+        server.setText(serverDraft)
+        server.doAfterTextChanged {
+            serverDraft = it?.toString().orEmpty()
+            showLoginError(null)
+            showSignUp()
+        }
+        server.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) { login(); true } else false
+        }
+        val (advancedHeader, advancedBody) = advancedSection(signInAdvancedOpen) { open ->
+            signInAdvancedOpen = open
+            // A hidden value never applies. Clearing the box also clears a
+            // stale error.
+            if (!open) server.setText("")
+            showDeviceAction()
+        }
+        advancedBody.addView(serverLayout)
+        content.addView(advancedHeader)
+        content.addView(advancedBody)
+        showSignUp()
+        showDeviceAction()
+
+        val button = filledButton(getString(if (Session.signingIn) R.string.btn_signing_in else R.string.btn_sign_in)) { login() }
+        button.isEnabled = !Session.signingIn
+        loginButton = button
+        content.addView(button.topMargin(16))
         val error = text("", 14f, R.color.bad).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }.topMargin(12) as TextView
         loginErrorView = error
         content.addView(error)
         showLoginError(Session.loginError)
+        content.addView(signUp.topMargin(8))
+    }
 
-        val button = filledButton(getString(if (Session.signingIn) R.string.btn_signing_in else R.string.btn_sign_in)) { login() }
-        button.isEnabled = !Session.signingIn
-        loginButton = button
-        content.addView(button.topMargin(16))
-        content.addView(linkText(getString(R.string.btn_sign_up)) {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://app.virtueinitiative.org/signup")))
-        }.topMargin(8))
+    /** A page of the web app: the self-hosted server's own when the status names one (CLIENT-034). */
+    private fun webAppUrl(json: JSONObject, path: String): String {
+        val base = if (json.isNull("web_app_url")) "" else json.optString("web_app_url")
+        return base.ifBlank { DEFAULT_WEB_APP_URL } + path
     }
 
     private fun showLoginError(message: String?) {
@@ -569,27 +676,29 @@ class MainActivity : AppCompatActivity() {
         // here too, not only the button.
         if (Session.signingIn) return
 
-        // nativeLogin() blocks waiting for a reply from the daemon loop thread,
+        // A login request blocks waiting for a reply from the daemon loop thread,
         // so the loop must already be running before we call it. The loop is
         // only ever started by the accessibility service (on connect, or via
-        // resume() after a prior logout paused it) — require that first rather
+        // startLoop() after a sign-out stopped it) — require that first rather
         // than attempting a login that can only time out.
         if (!VirtueAccessibilityService.isConnected()) {
             refreshUi()
             return
         }
-        if (!VirtueAccessibilityService.isEnabled()) {
-            VirtueAccessibilityService.resume()
+        if (!VirtueAccessibilityService.isLoopRunning()) {
+            VirtueAccessibilityService.startLoop()
         }
 
         val email = emailDraft.trim()
         val password = Session.passwordDraft
-        val deviceName = deviceDraft.trim().ifBlank { null } ?: deviceName()
+        val deviceName = deviceDraft.trim().ifBlank { null } ?: androidDeviceName()
 
         if (email.isBlank() || password.isBlank()) {
             showLoginError(getString(R.string.msg_sign_in_required_fields))
             return
         }
+        // CLIENT-034: blank means the default server, which the core reads so (CORE-008).
+        val server = serverDraft
 
         showLoginError(null)
         Session.signingIn = true
@@ -598,25 +707,19 @@ class MainActivity : AppCompatActivity() {
         val app = applicationContext
         Session.scope.launch {
             val error = withContext(Dispatchers.IO) {
-                var result = NativeBridge.nativeLogin(email, password, deviceName)
-                if (result != null && result.contains("serialization error")) {
-                    // Corrupted state files — wipe core-data and retry
-                    android.util.Log.w("MainActivity", "Login serialization error, wiping core-data and retrying")
-                    app.filesDir.resolve("core-data").deleteRecursively()
-                    result = NativeBridge.nativeLogin(email, password, deviceName)
-                }
-                result
+                // CLIENT-004: no wipe and retry; the core recovers unreadable state (CORE-017).
+                NativeBridge.loginReply(email, password, deviceName, server).errorMessage
             }
             Session.signingIn = false
             if (error == null) {
-                AccountEmailStore.save(app, email)
+                // Show the notification now, not at the next keep-alive run (CLIENT-030).
+                ScreenshotService.start(app)
                 Session.passwordDraft = ""
                 Session.loginError = null
             } else {
-                // The API's messages (e.g. "Invalid email or password") carry no
-                // trailing period.
-                val detail = if (error.trimEnd().lastOrNull() in ".!?".toList()) error else "$error."
-                Session.loginError = app.getString(R.string.msg_sign_in_failed, detail)
+                // CLIENT-004: the core's sentence as it is; the native layer
+                // has logged its code and details.
+                Session.loginError = error
             }
             Session.activity?.onLoginFinished(error == null)
         }
@@ -626,6 +729,8 @@ class MainActivity : AppCompatActivity() {
         loginButton?.isEnabled = true
         loginButton?.text = getString(R.string.btn_sign_in)
         if (succeeded) {
+            // The next sign-in form starts from what was just used (CLIENT-034).
+            serverDraft = null
             lastHomeKey = null
             configureToolbar()
             refreshUi()
@@ -642,10 +747,10 @@ class MainActivity : AppCompatActivity() {
             .setMessage(getString(R.string.dialog_sign_out_message))
             .setPositiveButton(getString(R.string.btn_sign_out)) { _, _ ->
                 val app = applicationContext
-                // nativeLogout() waits for the daemon loop, which a pause stopped.
+                // A logout request waits for the daemon loop.
                 val connected = VirtueAccessibilityService.isConnected()
-                if (connected && !VirtueAccessibilityService.isEnabled()) {
-                    VirtueAccessibilityService.resume()
+                if (connected && !VirtueAccessibilityService.isLoopRunning()) {
+                    VirtueAccessibilityService.startLoop()
                 }
                 Session.scope.launch {
                     withContext(Dispatchers.IO) {
@@ -653,25 +758,28 @@ class MainActivity : AppCompatActivity() {
                         // With Accessibility off no service runs the loop, so
                         // run it here just long enough to log out.
                         if (!connected) launch { NativeBridge.nativeRunDaemonLoop() }
-                        val error = NativeBridge.nativeLogout()
+                        val error = NativeBridge.logout()
                         if (!connected) NativeBridge.nativeStopDaemon()
-                        if (error != null) {
-                            // Native logout failed (e.g. corrupted auth file) — delete directly
-                            android.util.Log.w("MainActivity", "nativeLogout failed ($error), deleting auth file directly")
-                            runCatching {
-                                app.filesDir.resolve("core-data/auth.json").delete()
-                            }
-                        }
-                    }
-                    AccountEmailStore.clear(app)
-                    VirtueAccessibilityService.pause()
-                    ScreenshotService.stop(app)
-                    Session.passwordDraft = ""
-                    Session.activity?.apply {
-                        lastHomeKey = null
-                        emailDraft = ""
-                        configureToolbar()
-                        refreshUi()
+                        error
+                    }.let { error ->
+                        finishSignOut(
+                            error,
+                            signedOut = {
+                                VirtueAccessibilityService.stopLoop()
+                                ScreenshotService.stop(app)
+                                Session.passwordDraft = ""
+                                Session.activity?.apply {
+                                    lastHomeKey = null
+                                    emailDraft = ""
+                                    configureToolbar()
+                                    refreshUi()
+                                }
+                            },
+                            showError = { message ->
+                                android.util.Log.w("MainActivity", "sign out failed: $message")
+                                Session.activity?.showSignOutError(message)
+                            },
+                        )
                     }
                 }
             }
@@ -680,10 +788,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleMonitoring() {
-        val isRunning = VirtueAccessibilityService.isEnabled()
+        val isRunning = !paused(statusJson())
         // Resuming needs Accessibility; without it the guide takes the place of
         // the question (CLIENT-011).
-        if (!isRunning && !VirtueAccessibilityService.isConnected()) {
+        if (!VirtueAccessibilityService.isConnected()) {
             refreshUi()
             return
         }
@@ -695,18 +803,45 @@ class MainActivity : AppCompatActivity() {
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton(confirm) { _, _ ->
-                if (isRunning) {
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        NativeBridge.nativeNoteUserStop("android_pause_button")
-                        VirtueAccessibilityService.pause()
-                        withContext(Dispatchers.Main) { refreshUi() }
+                // The loop keeps running either way; the core pauses and
+                // resumes (CORE-033). Both wait for the loop, so start it
+                // first if it is not running, as sign-in does. A failure
+                // leaves monitoring as it was and says why (CLIENT-011).
+                if (!VirtueAccessibilityService.isLoopRunning()) {
+                    VirtueAccessibilityService.startLoop()
+                }
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val error = if (isRunning) {
+                        NativeBridge.noteUserStop("android_pause_button")
+                    } else {
+                        NativeBridge.noteUserStart()
                     }
-                } else {
-                    VirtueAccessibilityService.resume()
-                    binding.root.postDelayed({ refreshUi() }, 400)
+                    ScreenshotService.refreshNotification()
+                    withContext(Dispatchers.Main) {
+                        refreshUi()
+                        if (error != null) showToggleError(isRunning, error)
+                    }
                 }
             }
             .setNegativeButton(getString(R.string.dialog_cancel), null)
+            .show()
+    }
+
+    /** Shows the core's message as it is (CLIENT-005). */
+    private fun showSignOutError(error: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.dialog_sign_out_failed_title))
+            .setMessage(error)
+            .setPositiveButton(getString(R.string.a11y_warning_button_ok), null)
+            .show()
+    }
+
+    /** Shows the core's message as it is (CLIENT-015). */
+    private fun showToggleError(pausing: Boolean, error: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(if (pausing) R.string.dialog_pause_failed_title else R.string.dialog_resume_failed_title))
+            .setMessage(error)
+            .setPositiveButton(getString(R.string.a11y_warning_button_ok), null)
             .show()
     }
 
@@ -724,7 +859,14 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = dp(16) }
         }
         content.addView(list)
-        AccessibilitySetupGuide.renderSteps(this, list, ::handleGuideAction)
+        AccessibilitySetupGuide.renderSteps(this, list, ::handleGuideAction, ::onConsentChanged)
+    }
+
+    // The disclosure and what replaces it differ in length, and the
+    // notification's tap target depends on the answer (CLIENT-037).
+    private fun onConsentChanged() {
+        binding.scroll.scrollTo(0, 0)
+        ScreenshotService.refreshNotification()
     }
 
     private fun openAccessibilitySettings() {
@@ -752,25 +894,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * The guide's "Request Permissions" button (CLIENT-030). Neither is needed to
-     * capture. Each tap moves on to whatever is still missing, so it never does
+     * The guide's "Request permissions" button (CLIENT-030). Notifications must be
+     * allowed before sign-in; the battery exemption is optional. Each tap moves on to whatever is still missing, so it never does
      * nothing while the button is enabled.
      */
     private fun requestPermissions() {
         val notificationsOn = NotificationManagerCompat.from(this).areNotificationsEnabled()
         when {
-            !notificationsOn && canPromptForNotifications() -> {
-                getSharedPreferences(PREFS_PERMISSIONS, MODE_PRIVATE).edit()
-                    .putBoolean(KEY_NOTIFICATIONS_ASKED, true).apply()
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+            !notificationsOn && canPromptForNotifications() -> promptForNotifications(askBattery = true)
             !batteryExempt() -> requestBatteryExemption()
-            !notificationsOn -> runCatching {
-                startActivity(
-                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                )
-            }
+            !notificationsOn -> openNotificationSettings()
+        }
+    }
+
+    /** Home's "Allow notifications" button: the prompt, or the app's notification settings once Android won't show it. */
+    private fun requestNotifications() {
+        if (canPromptForNotifications()) {
+            promptForNotifications(askBattery = false)
+        } else {
+            openNotificationSettings()
+        }
+    }
+
+    private fun promptForNotifications(askBattery: Boolean) {
+        getSharedPreferences(PREFS_PERMISSIONS, MODE_PRIVATE).edit()
+            .putBoolean(KEY_NOTIFICATIONS_ASKED, true).apply()
+        askBatteryNext = askBattery
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun openNotificationSettings() {
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            )
         }
     }
 
@@ -792,20 +950,14 @@ class MainActivity : AppCompatActivity() {
         getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
 
     private fun requestBatteryExemption() {
-        if (!batteryExempt()) {
-            runCatching {
-                startActivity(
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                        .setData(Uri.parse("package:$packageName"))
-                )
-            }
+        if (batteryExempt()) return
+        // Android's dialog first. Some devices have no screen for it, and
+        // then the list is the only way left (CLIENT-037).
+        val dialog = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            .setData(Uri.parse("package:$packageName"))
+        if (runCatching { startActivity(dialog) }.isFailure) {
+            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         }
-    }
-
-    private fun deviceName(): String {
-        val manufacturer = Build.MANUFACTURER.orEmpty()
-        val model = Build.MODEL.orEmpty()
-        return if (model.startsWith(manufacturer, ignoreCase = true)) model else "$manufacturer $model"
     }
 
     // ---- What Virtue Monitors --------------------------------------------
@@ -845,6 +997,29 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    // ---- Licenses ---------------------------------------------------------
+
+    /** The third party notices (CLIENT-038), read once per activity off the main thread. */
+    private fun renderLicenses() {
+        val list = binding.licenses
+        if (list.adapter != null) {
+            list.setSelection(0)
+            return
+        }
+        lifecycleScope.launch {
+            val chunks = withContext(Dispatchers.IO) {
+                runCatching { noticeChunks(assets.open(NOTICES_ASSET).bufferedReader().use { it.readText() }) }
+                    .onFailure { android.util.Log.e("MainActivity", "could not read $NOTICES_ASSET", it) }
+                    .getOrElse { listOf(getString(R.string.msg_licenses_failed)) }
+            }
+            // Selecting text needs focus. ListView blocks it for its items, and
+            // setItemsCanFocus(true) alone doesn't lift that.
+            list.itemsCanFocus = true
+            list.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            list.adapter = NoticesAdapter(this@MainActivity, chunks)
+        }
+    }
+
     // ---- Status Details ---------------------------------------------------
 
     private fun renderStatusDetails() {
@@ -882,11 +1057,12 @@ class MainActivity : AppCompatActivity() {
         })
         content.addView(text(getString(
             when (state) {
-                State.ACTIVE -> R.string.summary_active
-                State.SIGNED_OUT -> R.string.summary_signed_out
-                State.A11Y_OFF -> R.string.summary_a11y_off
-                State.PAUSED, State.NOT_RUNNING -> R.string.summary_paused
-                State.WAITING -> R.string.sentence_waiting
+                HomeHeadline.ACTIVE -> R.string.summary_active
+                HomeHeadline.SIGNED_OUT -> R.string.summary_signed_out
+                HomeHeadline.A11Y_OFF -> R.string.summary_a11y_off
+                HomeHeadline.PAUSED, HomeHeadline.NOT_RUNNING -> R.string.summary_paused
+                HomeHeadline.WAITING -> R.string.sentence_waiting
+                HomeHeadline.NEEDS_ATTENTION -> R.string.sentence_needs_attention
             }
         ), 16f, R.color.ink_3).topMargin(4))
 
@@ -938,7 +1114,6 @@ class MainActivity : AppCompatActivity() {
 
         // Screenshots
         val lastShot = lastScreenshotMs(json)
-        val pendingHash = json.optInt("pending_hash_count", 0)
         val pendingBatch = json.optInt("pending_batch_count", 0)
         content.addView(sectionLabel(getString(R.string.details_group_screenshots)))
         content.addView(detailGroup(listOf(
@@ -947,7 +1122,7 @@ class MainActivity : AppCompatActivity() {
                 getString(R.string.details_last_screenshot),
                 if (lastShot > 0) StatusTimestamp.short(lastShot) else getString(R.string.details_none),
             ),
-            DetailRow(null, getString(R.string.details_waiting_upload), (pendingHash + pendingBatch).toString()),
+            DetailRow(null, getString(R.string.details_waiting_upload), pendingBatch.toString()),
         )))
 
         // Problems: the newest error, if any. Core never clears these, so an old
@@ -978,37 +1153,29 @@ class MainActivity : AppCompatActivity() {
             else -> StatusTimestamp.NONE
         }
         // The capture loop is Android's daemon (CLIENT-007).
+        val loopRunning = VirtueAccessibilityService.isLoopRunning()
         val monitorState = when {
-            VirtueAccessibilityService.isEnabled() -> "Running"
-            VirtueAccessibilityService.isPaused() -> "Paused"
+            loopRunning && paused(json) -> "Paused"
+            loopRunning -> "Running"
             else -> "Stopped"
         }
         val a11yStatus = when {
-            VirtueAccessibilityService.isEnabled() -> "Active"
-            VirtueAccessibilityService.isPaused() -> "Paused"
+            loopRunning && paused(json) -> "Paused"
+            loopRunning -> "Active"
             VirtueAccessibilityService.isConnected() -> "Connected (not running)"
             else -> "Not enabled"
         }
-        val hashBaseUrl = optText("hash_base_url", "<default>")
         val logFile = java.io.File(filesDir, "core-data/logs").listFiles()?.maxByOrNull { it.lastModified() }
 
-        val advancedBody = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = if (advancedOpen) View.VISIBLE else View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
+        val (header, advancedBody) = advancedSection(advancedOpen) { advancedOpen = it }
         advancedBody.addView(detailGroup(listOf(
             DetailRow(null, "Device ID", optText("device_id", StatusTimestamp.NONE)),
             DetailRow(null, "API URL", optText("api_base_url", "<unknown>")),
-            DetailRow(null, "Hash base URL", hashBaseUrl),
             DetailRow(null, "Capture interval", optSeconds("capture_interval_seconds")),
             DetailRow(null, "Batch window", optSeconds("batch_window_seconds")),
             DetailRow(null, "Build", BuildConfig.VIRTUE_BUILD_LABEL),
             DetailRow(null, "Accessibility service", a11yStatus),
             DetailRow(null, "Monitor state", monitorState),
-            DetailRow(null, "Waiting for hash", pendingHash.toString()),
             DetailRow(null, "Waiting in batch", pendingBatch.toString()),
             DetailRow(null, "Pending requests", json.optInt("pending_request_count", 0).toString()),
             DetailRow(null, "Last batch upload", optTime("last_batch_at_ms")),
@@ -1022,20 +1189,42 @@ class MainActivity : AppCompatActivity() {
         }.map { it.second }))
         advancedBody.addView(tonalButton(getString(R.string.btn_open_log)) { openLogFile(logFile) }.topMargin(12))
         val test = tonalButton(getString(R.string.btn_take_test_screenshot)) { forceCapture() }
-        test.isEnabled = loggedIn && !Session.capturing
+        val a11yConnected = VirtueAccessibilityService.isConnected()
+        test.isEnabled = loggedIn && a11yConnected && !Session.capturing
         testButton = test
         advancedBody.addView(test.topMargin(8))
-        val message = text(Session.detailsMessage.orEmpty(), 14f, R.color.ink_3).apply {
+        val hint = if (loggedIn && !a11yConnected) getString(R.string.msg_force_capture_needs_accessibility) else Session.detailsMessage
+        val message = text(hint.orEmpty(), 14f, R.color.ink_3).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            visibility = if (Session.detailsMessage == null) View.GONE else View.VISIBLE
+            visibility = if (hint == null) View.GONE else View.VISIBLE
         }.topMargin(8) as TextView
         detailsMessageView = message
         advancedBody.addView(message)
 
+        content.addView(header)
+        content.addView(advancedBody)
+    }
+
+    /**
+     * A collapsible "Advanced" section: a header that toggles the returned
+     * body, telling [onToggle] the new state.
+     */
+    private fun advancedSection(open: Boolean, onToggle: (Boolean) -> Unit): Pair<View, LinearLayout> {
+        var isOpen = open
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (isOpen) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        // CLIENT-039: label first, then an arrow in the label's color that points
+        // right when collapsed and down when open.
         val chevron = ImageView(this).apply {
             setImageResource(R.drawable.ic_expand_more)
+            imageTintList = ColorStateList.valueOf(color(R.color.ink_3))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            rotation = if (advancedOpen) 180f else 0f
+            rotation = if (isOpen) 0f else -90f
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1043,22 +1232,49 @@ class MainActivity : AppCompatActivity() {
             minimumHeight = dp(56)
             isClickable = true
             isFocusable = true
-            contentDescription = getString(R.string.details_advanced)
             addView(text(getString(R.string.details_advanced), 14f, R.color.ink_3, bold = true).apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                )
             })
             addView(chevron)
-            setOnClickListener {
-                advancedOpen = !advancedOpen
-                advancedBody.visibility = if (advancedOpen) View.VISIBLE else View.GONE
-                chevron.rotation = if (advancedOpen) 180f else 0f
+            fun describe() {
+                ViewCompat.setStateDescription(
+                    this,
+                    getString(if (isOpen) R.string.state_expanded else R.string.state_collapsed),
+                )
             }
+            describe()
+            setOnClickListener {
+                isOpen = !isOpen
+                body.visibility = if (isOpen) View.VISIBLE else View.GONE
+                chevron.rotation = if (isOpen) 0f else -90f
+                describe()
+                onToggle(isOpen)
+            }
+            ViewCompat.setAccessibilityDelegate(this, object : AccessibilityDelegateCompat() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.addAction(
+                        if (isOpen) AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_COLLAPSE
+                        else AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_EXPAND
+                    )
+                }
+
+                override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+                    if (action == AccessibilityNodeInfoCompat.ACTION_EXPAND ||
+                        action == AccessibilityNodeInfoCompat.ACTION_COLLAPSE
+                    ) {
+                        return host.performClick()
+                    }
+                    return super.performAccessibilityAction(host, action, args)
+                }
+            })
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(12) }
         }
-        content.addView(header)
-        content.addView(advancedBody)
+        return header to body
     }
 
     /** Shows [message] under the Advanced buttons, clearing it after 2.5 s when [clear] is set. */
@@ -1080,8 +1296,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun forceCapture() {
-        // CLIENT-008: no second request while one is running.
-        if (Session.capturing) return
+        // CLIENT-008: no second request while one is running. Without
+        // Accessibility no loop runs to answer it.
+        if (Session.capturing || !VirtueAccessibilityService.isConnected()) return
         Session.capturing = true
         testButton?.isEnabled = false
         val app = applicationContext
@@ -1095,17 +1312,16 @@ class MainActivity : AppCompatActivity() {
             showDetailsMessage(app.getString(R.string.msg_force_capture_started), clear = false)
             // The native call waits for the batch to land, so its message
             // reports what actually happened rather than assuming an upload.
-            val raw = withContext(Dispatchers.IO) {
-                NativeBridge.nativeForceCapture()
-            }
+            val reply = withDeadline(FORCE_CAPTURE_DEADLINE_MS) {
+                NativeBridge.forceCapture()
+            } ?: CoreReply.error("timed out")
             Session.capturing = false
-            Session.activity?.testButton?.isEnabled = true
+            Session.activity?.testButton?.isEnabled = VirtueAccessibilityService.isConnected()
 
-            val report = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
-            val error = if (report.isNull("error")) null else report.optString("error", "").ifBlank { null }
-            val message = if (report.isNull("message")) "" else report.optString("message", "")
-            if (error != null || message.isBlank()) {
-                showDetailsMessage(app.getString(R.string.msg_force_capture_failed, error ?: raw), clear = true)
+            val message = reply.body?.takeIf { reply.kind == "Captured" }?.optString("message").orEmpty()
+            if (message.isBlank()) {
+                val error = reply.errorMessage ?: "unexpected reply ${reply.kind}"
+                showDetailsMessage(app.getString(R.string.msg_force_capture_failed, error), clear = true)
             } else {
                 showDetailsMessage(message, clear = true)
             }
@@ -1138,7 +1354,7 @@ class MainActivity : AppCompatActivity() {
             EditorInfo.IME_ACTION_DONE,
             View.AUTOFILL_HINT_EMAIL_ADDRESS,
         )
-        email.setText(reportEmailDraft ?: AccountEmailStore.load(this).orEmpty())
+        email.setText(reportEmailDraft ?: accountEmail(statusJson()))
         email.doAfterTextChanged { reportEmailDraft = it?.toString().orEmpty() }
 
         val logs = MaterialCheckBox(this).apply {
@@ -1156,6 +1372,21 @@ class MainActivity : AppCompatActivity() {
         val send = filledButton(getString(R.string.btn_send_report)) {}
         send.isEnabled = !Session.sendingReport
 
+        fun submit(body: String, contactEmail: String) {
+            val attachLogs = logs.isChecked
+            val app = applicationContext
+            Session.sendingReport = true
+            send.isEnabled = false
+            Session.scope.launch {
+                val failure = withContext(Dispatchers.IO) {
+                    NativeBridge.reportIssue(body, contactEmail, attachLogs)
+                }
+                Session.sendingReport = false
+                if (failure != null) Session.reportError = app.getString(R.string.report_bug_send_failed)
+                Session.activity?.onReportFinished(failure == null)
+            }
+        }
+
         send.setOnClickListener {
             if (Session.sendingReport) return@setOnClickListener
             val body = message.text?.toString()?.trim().orEmpty()
@@ -1168,19 +1399,20 @@ class MainActivity : AppCompatActivity() {
             Session.reportError = null
             error.visibility = View.GONE
             val contactEmail = email.text?.toString()?.trim().orEmpty()
-            val attachLogs = logs.isChecked
-            val details = androidPlatformDetails()
-            val app = applicationContext
-            Session.sendingReport = true
-            send.isEnabled = false
-            Session.scope.launch {
-                val failure = withContext(Dispatchers.IO) {
-                    NativeBridge.nativeReportIssue(body, contactEmail, attachLogs, details)
-                }
-                Session.sendingReport = false
-                if (failure != null) Session.reportError = app.getString(R.string.report_bug_send_failed)
-                Session.activity?.onReportFinished(failure == null)
+            if (!needsEmailWarning(signedIn(statusJson()), contactEmail)) {
+                submit(body, contactEmail)
+                return@setOnClickListener
             }
+            MaterialAlertDialogBuilder(this)
+                .setMessage(R.string.dialog_report_no_email_message)
+                .setPositiveButton(R.string.btn_add_email) { _, _ ->
+                    email.requestFocus()
+                    WindowCompat.getInsetsController(window, email).show(WindowInsetsCompat.Type.ime())
+                }
+                .setNegativeButton(R.string.btn_send_anyway) { _, _ ->
+                    if (!Session.sendingReport) submit(body, contactEmail)
+                }
+                .show()
         }
 
         content.addView(messageLayout)
@@ -1208,10 +1440,6 @@ class MainActivity : AppCompatActivity() {
             .setMessage(getString(R.string.dialog_report_sent_message))
             .setPositiveButton(getString(R.string.btn_done), null)
             .show()
-    }
-
-    private fun androidPlatformDetails(): String {
-        return "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}); ${deviceName()}"
     }
 
     /**
@@ -1262,15 +1490,50 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
+        const val FORCE_CAPTURE_DEADLINE_MS = 30_000L
         const val KEY_SCREEN = "screen"
         const val TEST_SCREENSHOT_DELAY_SECONDS = 10
         const val KEY_ADVANCED_OPEN = "advanced_open"
+        const val KEY_SIGN_IN_ADVANCED_OPEN = "sign_in_advanced_open"
         const val KEY_EMAIL = "email"
         const val KEY_DEVICE = "device"
+        const val KEY_SERVER = "server"
+        /** The default server's web app. A self-hosted server names its own (CLIENT-034). */
+        const val DEFAULT_WEB_APP_URL = "https://app.virtueinitiative.org"
         const val KEY_REPORT_MESSAGE = "report_message"
         const val KEY_REPORT_EMAIL = "report_email"
         const val KEY_REPORT_LOGS = "report_logs"
         const val PREFS_PERMISSIONS = "permissions"
         const val KEY_NOTIFICATIONS_ASKED = "notifications_asked"
     }
+}
+
+/** Report an Issue's contact email prefill: the status's account email, or blank (CLIENT-016). */
+internal fun accountEmail(status: JSONObject): String =
+    // optString alone would read a JSON null as the text "null".
+    if (status.isNull("account_email")) "" else status.optString("account_email")
+
+/** Whether Send must warn first: signed out with no email, no one can reply (CLIENT-016). */
+internal fun needsEmailWarning(signedIn: Boolean, contactEmail: String): Boolean =
+    !signedIn && contactEmail.isBlank()
+
+/** The server the sign-in form offers: the status's remembered server, or null (CLIENT-034). */
+internal fun rememberedServer(status: JSONObject): String? =
+    // optString alone would read a JSON null as the text "null".
+    if (status.isNull("remembered_server")) null else status.optString("remembered_server")
+
+/**
+ * What the home screen shows, so a status refresh rebuilds it only when this
+ * changes. The sign-in form keeps focus and the keyboard while the user types.
+ */
+internal fun homeScreenKey(
+    state: String,
+    status: JSONObject,
+    permissionsGranted: Boolean,
+): String {
+    val partners = if (status.isNull("partner_count")) 0 else status.optInt("partner_count", 0)
+    val lastScreenshot = status.optLong("last_screenshot_at_ms", 0)
+    // CLIENT-033: a new announcement shows without waiting for anything else to change.
+    val announcement = Announcement.fromStatus(status)
+    return "$state/$permissionsGranted/$lastScreenshot/${partners > 0}/$announcement"
 }

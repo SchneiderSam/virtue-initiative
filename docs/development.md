@@ -7,16 +7,16 @@ component's README; the platform clients are covered in [`client/README.md`](../
 
 `./scripts/setup.sh` — one-time: installs deps, copies `.dev.vars`, runs local D1 migrations, seeds sample data, installs/trusts Caddy.
 
-`./scripts/cow-cache.sh` (`just cow-cache <cmd>`) — optional shared Rust build cache. `init` (one-time, sudo) mounts a loop-backed XFS image at `/mnt/virtue-cow`; `warm` builds `client` (including the Android JNI library, if the Android toolchain is installed) and `hash-server` from `origin/staging` there; `setup.sh` then makes each worktree's `client/target` and `hash-server/target` symlinks to instant reflinked copies of that base, so only the workspace's own crates rebuild. If the mount or base build is missing, `setup.sh` skips it and cargo uses plain `target/` dirs. Rerun `warm` after a toolchain upgrade, and `prune` to free the space of deleted worktrees. `warm-windows` and `prune-windows` do the same for the Windows VM, on a Dev Drive inside it (see `client/windows/VM_SETUP.md`, step 8); `remote-windows-build.sh` then gives each worktree its own build root there.
+`./scripts/cow-cache.sh` (`just cow-cache <cmd>`) — optional shared Rust build cache. `init` (one-time) creates the cache at `~/.cache/virtue-cow` (`VIRTUE_COW_DIR` overrides it). On btrfs or XFS that's a plain directory, which shares the disk's free space and compresses on a btrfs mount with `compress=zstd`. Anywhere else, `init` uses sudo to mount a loop-backed XFS image there instead. `warm` builds `client` (including the Android JNI library, if the Android toolchain is installed) from `origin/staging` there; `setup.sh` then makes each worktree's `client/target` a symlink to an instant reflinked copies of that base, so only the workspace's own crates rebuild. If the cache or base build is missing, `setup.sh` skips it and cargo uses plain `target/` dirs. Rerun `warm` after a toolchain upgrade, and `prune` to free the space of deleted worktrees. Older setups mounted the image at `/mnt/virtue-cow`, and the script keeps using it while it's mounted. To move such a machine whose home is on btrfs or XFS off the image, unmount it and delete its `/etc/fstab` line and the image file. Then run `init` and `warm`, and run `link` in each worktree to point it at the new cache. `warm-windows` and `prune-windows` do the same for the Windows VM, on a Dev Drive inside it (see `client/windows/VM_SETUP.md`, step 8); `remote-windows-build.sh` then gives each worktree its own build root there.
 
-`just seed` (`bun scripts/seed/index.ts`) — writes sample accounts, devices, partnerships and a week of encrypted, hash-chain-verified activity straight into local D1 and R2, so the Logs and Report tabs have something to show without a real device. Log in as `dev@dev.com` / `devpassword` (admin; watches `sam@dev.com` and `jordan@dev.com`, same password). Re-run it to move the sample week up to today, then use "Clear cache" in the web app. `--users-only` seeds just the accounts. The scenario lives in `scripts/seed/scenario.ts`; the placeholder screenshots come from `scripts/seed/make-images.ts`.
+`just seed` (`bun scripts/seed/index.ts`) — writes sample accounts, devices, partnerships and a week of encrypted activity straight into local D1 and R2, so the Logs and Report tabs have something to show without a real device. Log in as `dev@dev.com` / `devpassword` (admin; watches `sam@dev.com` and `jordan@dev.com`, same password). Dev has an X-Wing key, and Sam and Jordan get one when they first log in. Dev Laptop and Sam's ThinkPad wrap batch keys for X-Wing where the reader has such a key, so both kinds of wrapped key are there to look at. Re-run it to move the sample week up to today, then use "Clear cache" in the web app. `--users-only` seeds just the accounts. The scenario lives in `scripts/seed/scenario.ts`; the placeholder screenshots come from `scripts/seed/make-images.ts`.
 
-`./scripts/launch.sh [--donate] [--host ADDRESS | domain]` — starts `api`, `web`, `landing`, and the standalone `hash-server` (see `hash-server/SPEC.md`) together (interleaved colored logs), each on a random free port. The hash server is minted a `JWT_PUBLIC_KEY` read from `api/.dev.vars` so it verifies tokens signed by the local API:
+`./scripts/launch.sh [--donate] [--host ADDRESS | domain]` — starts `api`, `web` and `landing` together (interleaved colored logs), each on a random free port:
 
 - No `domain` arg: plain `http://localhost:<port>` for each service (ports differ per run — see the script's own startup banner). This is enough for most manual testing; browsers treat `http://localhost` as a secure context, so the API's `Secure` session cookie still gets set and sent.
 - With a `domain` arg (e.g. `./scripts/launch.sh myfeature`): registers `https://app.<domain>.localhost`, `https://<domain>.localhost`, etc. via the local Caddy instance (requires `setup.sh` to have run), mimicking the production URL structure.
 - With `--host ADDRESS` (a VPN or LAN address of this machine): every service listens there, so phones, VMs and other machines can reach the stack. Build a client against the "Devices" URL in the banner (see "Pointing a build at a local API" in [`client/README.md`](../client/README.md)); clients do their networking in Rust, so plain http works on every platform. The web app proxies `/api` and `/r2` to the API, and needs https away from localhost for Web Crypto, so set `VIRTUE_DEV_TLS_CERT` and `VIRTUE_DEV_TLS_KEY` to a certificate for that address that the viewing browser trusts.
-- `VIRTUE_API_PORT`, `VIRTUE_WEB_PORT`, `VIRTUE_LANDING_PORT`, `VIRTUE_DONATE_PORT` and `VIRTUE_HASH_PORT` fix the ports, so a client build's API URL keeps working across restarts.
+- `VIRTUE_API_PORT`, `VIRTUE_WEB_PORT`, `VIRTUE_LANDING_PORT` and `VIRTUE_DONATE_PORT` fix the ports, so a client build's API URL keeps working across restarts.
 - `--donate` also starts `api-donate` and forwards Stripe webhooks to it if the `stripe` CLI is available.
 
 To see a `web/` or `landing/` change in a browser, use `bunx playwright-cli` (the `playwright-cli` skill). It runs headless. See "Driving the web app in a browser" below.
@@ -37,23 +37,21 @@ in priority order (later wins over earlier, and real process/CI env vars always 
 
 Both are sourced by:
 
-- `scripts/launch.sh` — exports the merged values to the dev servers it starts, and passes the
-  `api/.dev.vars` keys below through to `wrangler dev` as `--var` flags, so they take effect
-  live without editing `.dev.vars`.
+- `scripts/launch.sh` — exports the merged values to the dev servers it starts, and writes the
+  `api/.dev.vars` keys below into `api/.dev.vars.launch` (a per-run copy of `.dev.vars` that
+  `cf dev --mode launch` reads instead), so they take effect live without editing `.dev.vars`.
 - `scripts/setup.sh` — sources them and copies any of the `.dev.vars` keys below that are set
   onto the freshly copied `.dev.vars` files, so a new worktree (or one run without `launch.sh`,
-  e.g. `wrangler dev` directly) still picks them up.
+  e.g. `bun run dev` directly) still picks them up.
 - `client/android/scripts/env.sh` — sources them as an override layer for the Android dev
   scripts (`build.sh`, `install.sh`, etc.), beneath its own built-in defaults.
 - `client/core/build.rs` — reads them (repo-root `.env` first) to fill in whichever of the
-  `VIRTUE_DEFAULT_*` compile-time keys below aren't already set by a real env var, replacing
-  the old `client/.env`-only mechanism.
+  `VIRTUE_DEFAULT_*` compile-time keys below aren't already set by a real env var.
 
 Recognized keys:
 
 | Key                                                                                                                           | Used by                                                        |
 | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY`                                                                                           | `api/.dev.vars`                                                |
 | `APP_NAME`, `API_BASE_PATH`, `EMAIL_DELIVERY_MODE`, `BUG_REPORT_EMAIL`                                                        | `api/.dev.vars`                                                |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`                                                                    | `api/.dev.vars` (SES)                                          |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`                                                                                  | `api-donate/.dev.vars`, `scripts/launch.sh --donate`           |
@@ -61,9 +59,27 @@ Recognized keys:
 | `VIRTUE_DEFAULT_API_URL`, `VIRTUE_DEFAULT_CAPTURE_INTERVAL_SECONDS`, `VIRTUE_DEFAULT_BATCH_WINDOW_SECONDS`                    | `client/core/build.rs` (compile-time client defaults)          |
 | `ANDROID_SDK_ROOT`, `ANDROID_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_NDK_HOME`, `VIRTUE_AVD`, `VIRTUE_PACKAGE`, `VIRTUE_ACTIVITY` | `client/android/scripts/*.sh`                                  |
 
-Note: `APP_URL`, `LANDING_URL`, `R2_URL`, and `HASH_SERVER_URL` are _not_ on this list — `launch.sh`
+Note: `APP_URL`, `LANDING_URL` and `R2_URL` are _not_ on this list — `launch.sh`
 always computes them itself from the ports it picks that run, so overriding them here would have
-no effect under `launch.sh` (they'd only apply if you ran `wrangler dev` directly).
+no effect under `launch.sh` (they'd only apply if you ran `bun run dev` directly).
+
+### Build-time client settings
+
+The client's default API URL, capture interval and batch window are baked in when it is built, so
+there is no config file or in-app override. Set them through the layers above and rebuild the
+client. Users can still sign in to another server at runtime (see
+[Connecting the apps to your own server](https://virtueinitiative.org/help/self-hosting)):
+
+| Variable                                  | Default                                                         | Minimum |
+| ----------------------------------------- | --------------------------------------------------------------- | ------- |
+| `VIRTUE_DEFAULT_API_URL`                  | The production API on `main`, the staging API on other branches | None    |
+| `VIRTUE_DEFAULT_CAPTURE_INTERVAL_SECONDS` | `300`                                                           | `15`    |
+| `VIRTUE_DEFAULT_BATCH_WINDOW_SECONDS`     | `3600`                                                          | `1`     |
+
+A value that is not a number, or is below its minimum, fails the build. Android emulators reach
+a local API at `http://10.0.2.2:8787`, not `localhost`. On Linux, `virtue status --advanced`
+prints the values the build used. After switching between the production and a local API,
+rebuild, then sign out and back in.
 
 ## Driving the web app in a browser
 
@@ -120,7 +136,7 @@ Windows still builds entirely in the VM, through `remote-windows-build.sh`. `tra
 
 ## Deployment workflows
 
-Pushes to `main` and `staging` deploy everything, from three workflows: `deploy.yml` (`web`, `api`, `api-donate`), `deploy-landing.yml` (`landing`) and `deploy-hash-server.yml` (the hash server, see `hash-server/README.md`). The client apps are released from their own `client-*.yml` workflows (see each platform's `RELEASING.md`). `api-donate` has no separate release: a push to `staging` deploys it to production too.
+[`releasing.md`](releasing.md) explains what each branch deploys and how a release goes out. Pushes to `main` and `staging` deploy everything, from two workflows: `deploy.yml` (`web`, `api`, `api-donate`) and `deploy-landing.yml` (`landing`). The client apps are released from their own `client-*.yml` workflows (see each platform's `RELEASING.md`). `api-donate` has no separate release: a push to `staging` deploys it to production too.
 
 If you need to mirror deployment locally:
 
@@ -130,3 +146,16 @@ If you need to mirror deployment locally:
 - `api-donate/`: `bun run deploy:staging` or `bun run deploy:prod`
 
 These require the appropriate Cloudflare credentials and, for landing, GitHub release access.
+
+## Cloudflare CLI (`cf`)
+
+The Workers use Cloudflare's `cf` CLI (pinned in each Worker's `package.json`; it needs Node 24.22 or later), not Wrangler's own commands:
+
+- Each Worker's bindings, routes and crons live in its `cloudflare.config.ts`. `--mode prod` and `--mode staging` select the deployment; local dev and tests use `staging`, and `--mode launch` is staging under its own name for `scripts/launch.sh`. `cf` loads the config for every command run inside a Worker's directory, so even account commands there need `--mode`. `wrangler.config.ts` beside it holds the few settings only Wrangler reads (dev port, static assets directory).
+- `cf` still runs Wrangler underneath to build, serve and deploy, so `wrangler` stays a dependency. Local D1 and R2 data live in each Worker's `.cloudflare/state` (cf's default; older checkouts kept it in `.wrangler/state`, so rerun `bun run db:migrate:local` and `just seed` once).
+- Tools that only understand Wrangler's config (the Vitest pool, the seed script's platform proxy) get it through `scripts/cf-config.ts`, which converts `cloudflare.config.ts` into `<worker>/.cloudflare/wrangler.<mode>.json`. Scripts that need a D1 database ID or SQL access use the same module.
+- `cf`'s D1 commands take the database ID, not the binding: run migrations with the `db:migrate:*` scripts (`scripts/d1-migrate.ts`), and query local data with `bun run cf d1 raw <id> --mode staging --local --sql "..."` from `api/` (there is no local `cf d1 query`).
+- `cf deploy` builds `web/` and `landing/` with their framework (Vite, Astro) when it detects one, which needs a Cloudflare plugin these sites don't use. Their deploy scripts build `dist/` themselves, package it with `cf-wrangler build` (the Wrangler entry point `cf` itself calls) and ship that with `cf deploy --prebuilt`.
+- `cf dev` passes only `--port` (and `--mode`, `--host`, `--local`) on to Wrangler. To make the API or donate Worker listen on another address, set `DEV_IP` (for example `DEV_IP=0.0.0.0 bun run dev`), which their `wrangler.config.ts` reads. `launch.sh --host` does this for you.
+- `cf` can't stream logs or set a single secret yet. Use `bunx wrangler tail <worker>` and `bunx wrangler secret put <NAME> --name <worker>` for those.
+- `cf` only finds Wrangler in a Worker's own `node_modules`, so `bunfig.toml` uses Bun's isolated linker. A package a workspace imports must be in that workspace's `package.json`, and root `scripts/` imports must be in the root one.

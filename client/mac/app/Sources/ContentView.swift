@@ -5,7 +5,7 @@ import VirtueKit
 /// What the window's content area shows. Everything but Home is reached from
 /// the toolbar menu and has a back button (CLIENT-024).
 enum Screen {
-    case home, details, monitors, report
+    case home, details, monitors, report, licenses
 
     var title: String {
         switch self {
@@ -13,6 +13,7 @@ enum Screen {
         case .details: return "Status Details"
         case .monitors: return "What Virtue Monitors"
         case .report: return "Report an Issue"
+        case .licenses: return "Licenses"
         }
     }
 }
@@ -36,7 +37,7 @@ struct ContentView: View {
             .toolbar { toolbar }
             .overlay(alignment: .bottom) { toast }
             .background { shortcuts }
-            .alert("Report sent", isPresented: $showReportSent) {
+            .alert("Report Sent", isPresented: $showReportSent) {
                 Button("OK") {}
             } message: {
                 Text("Thanks, your report was sent to the Virtue Initiative team.")
@@ -59,7 +60,7 @@ struct ContentView: View {
                 }
             } message: {
                 Text(
-                    "Signing out will deactivate this device and stop monitoring. Anyone monitoring you may be alerted. Logging in again will create a new device."
+                    "Signing out will deactivate this device and stop monitoring. Anyone monitoring you may be alerted. Signing back in restores this device and alerts them again."
                 )
             }
     }
@@ -68,7 +69,11 @@ struct ContentView: View {
     private var content: some View {
         switch screen {
         case .home:
-            HomeView(coordinator: coordinator) { showStopConfirmation = true }
+            HomeView(
+                coordinator: coordinator,
+                onReport: { screen = .report },
+                onStop: { showStopConfirmation = true }
+            )
         case .details:
             StatusDetailsView(coordinator: coordinator)
         case .monitors:
@@ -78,30 +83,21 @@ struct ContentView: View {
                 screen = .home
                 showReportSent = true
             }
+        case .licenses:
+            LicensesView()
         }
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
-            if screen == .home {
-                WebsiteLink()
-            } else {
-                HStack(spacing: 6) {
-                    Button {
-                        screen = .home
-                    } label: {
-                        Image(systemName: "chevron.backward")
-                    }
-                    .pointingHandCursor()
-                    .keyboardShortcut("[", modifiers: .command)
-                    .help("Back")
-                    .accessibilityLabel("Back")
-                    Text(screen.title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(VirtueBrand.text)
-                }
-            }
+        // On macOS 26 every toolbar item gets its own glass capsule. The logo
+        // draws its own hover background and the title is not a button, so
+        // both opt out of the capsule. The back button and menu keep it.
+        if screen == .home {
+            logoItem
+        } else {
+            backItem
+            titleItem
         }
         // With the title hidden nothing pushes the menu to the trailing edge,
         // so a Spacer does (it becomes a flexible toolbar space).
@@ -116,6 +112,56 @@ struct ContentView: View {
             .help("Menu")
             .accessibilityLabel("Menu")
         }
+    }
+
+    /// The logo, without the system's glass capsule where there is one.
+    @ToolbarContentBuilder
+    private var logoItem: some ToolbarContent {
+        #if compiler(>=6.2)  // The macOS 26 SDK (Xcode 26) has this API.
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .navigation) { WebsiteLink() }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .navigation) { WebsiteLink() }
+            }
+        #else
+            ToolbarItem(placement: .navigation) { WebsiteLink() }
+        #endif
+    }
+
+    private var backItem: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button {
+                screen = .home
+            } label: {
+                Image(systemName: "chevron.backward")
+            }
+            .pointingHandCursor()
+            .keyboardShortcut("[", modifiers: .command)
+            .help("Back")
+            .accessibilityLabel("Back")
+        }
+    }
+
+    /// The screen title, without the system's glass capsule where there is one.
+    @ToolbarContentBuilder
+    private var titleItem: some ToolbarContent {
+        #if compiler(>=6.2)
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .navigation) { titleText }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .navigation) { titleText }
+            }
+        #else
+            ToolbarItem(placement: .navigation) { titleText }
+        #endif
+    }
+
+    private var titleText: some View {
+        Text(screen.title)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(VirtueBrand.text)
     }
 
     /// While a Test Screenshot runs, its current step (CLIENT-008).
@@ -141,6 +187,7 @@ struct ContentView: View {
         Button("Status Details") { screen = .details }
         Button("What Virtue Monitors") { screen = .monitors }
         Button("Report an Issue") { screen = .report }
+        Button("Licenses") { screen = .licenses }
         if updateController.isEnabled || coordinator.loggedIn {
             Divider()
         }
@@ -193,7 +240,7 @@ struct ContentView: View {
             }
             .keyboardShortcut("w", modifiers: .command)
             Button("Quit") {
-                if coordinator.loggedIn {
+                if coordinator.loggedIn && !coordinator.isPaused {
                     showStopConfirmation = true
                 } else {
                     coordinator.stopMonitoringAndQuit()
@@ -243,40 +290,51 @@ private struct WebsiteLink: View {
 /// The window's state, first match wins (CLIENT-006). Screen Recording comes
 /// first because CLIENT-025 asks for it before sign-in.
 enum HomeState {
-    case needsScreenRecording, signedOut, stopped, starting, active
+    case needsScreenRecording, signedOut, paused, stopped, needsAttention, active, waiting
 
     var headline: String {
         switch self {
         case .needsScreenRecording: return "Screen Recording off"
         case .signedOut: return "Signed out"
         case .stopped: return "Monitoring stopped"
-        case .starting: return "Starting…"
+        case .paused: return "Monitoring paused"
+        case .needsAttention: return "Monitoring needs attention"
         case .active: return "Monitoring active"
+        case .waiting: return "Waiting for the first screenshot"
         }
     }
 
     var kind: StatusKind {
         switch self {
-        case .needsScreenRecording, .stopped: return .bad
+        case .needsScreenRecording, .stopped, .needsAttention: return .bad
         case .signedOut: return .neutral
-        case .starting: return .warn
+        case .paused, .waiting: return .warn
         case .active: return .good
         }
     }
 }
 
 extension MonitoringCoordinator {
+    /// The core picks every row but Screen Recording and stopped (CORE-010).
+    /// Until the daemon runs, its saved status can't say capture is working.
     var homeState: HomeState {
         if needsScreenRecording { return .needsScreenRecording }
-        if !loggedIn { return .signedOut }
+        let headline = coreStatus?.headline ?? .signedOut
+        if headline == .signedOut { return .signedOut }
+        if headline == .paused { return .paused }
         if unexpectedStopMessage != nil { return .stopped }
-        if daemonStatus == .running, coreStatus?.lastScreenshotAtMs != nil { return .active }
-        return .starting
+        guard daemonStatus == .running else { return .waiting }
+        switch headline {
+        case .needsAttention: return .needsAttention
+        case .active: return .active
+        case .signedOut, .paused, .waiting: return .waiting
+        }
     }
 }
 
 private struct HomeView: View {
     @ObservedObject var coordinator: MonitoringCoordinator
+    let onReport: () -> Void
     let onStop: () -> Void
 
     var body: some View {
@@ -287,8 +345,8 @@ private struct HomeView: View {
                     ScreenRecordingSteps(coordinator: coordinator)
                 case .signedOut:
                     SignInForm(coordinator: coordinator)
-                case .stopped, .starting, .active:
-                    StatusFocus(coordinator: coordinator, onStop: onStop)
+                case .paused, .stopped, .needsAttention, .active, .waiting:
+                    StatusFocus(coordinator: coordinator, onReport: onReport, onStop: onStop)
                 }
             }
             .frame(maxWidth: 400)
@@ -353,7 +411,7 @@ private struct SignInForm: View {
     @State private var isPasswordVisible = false
     @FocusState private var focused: Field?
 
-    private enum Field { case email, password, deviceName }
+    private enum Field { case email, password, deviceName, server }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -406,20 +464,25 @@ private struct SignInForm: View {
             .focused($focused, equals: .deviceName)
             .modifier(InputStyle(isFocused: focused == .deviceName))
 
+            // CLIENT-034: the server is chosen here and nowhere else, so it
+            // can only change by signing out first. It sits under Advanced
+            // so most users never see it.
+            DisclosureGroup(isExpanded: $coordinator.advancedExpanded) {
+                TextField("Custom server URL", text: $coordinator.serverAddress)
+                    .focused($focused, equals: .server)
+                    .modifier(InputStyle(isFocused: focused == .server))
+                    .padding(.top, 8)
+            } label: {
+                Text("Advanced")
+                    .font(.system(size: 13))
+            }
+            .disclosureGroupStyle(AccordionStyle())
+
             Button(coordinator.isSigningIn ? "Logging In…" : "Log In", action: coordinator.login)
                 .buttonStyle(VirtueButtonStyle(prominent: true, large: true))
                 .keyboardShortcut(.defaultAction)
                 .disabled(coordinator.isSigningIn)
                 .padding(.top, 4)
-
-            Link(
-                "Don't have an account? Sign up",
-                destination: URL(string: "https://app.virtueinitiative.org/signup")!
-            )
-            .font(.system(size: 13))
-            .foregroundStyle(VirtueBrand.link)
-            .pointingHandCursor()
-            .frame(maxWidth: .infinity)
 
             // A daemon that failed to start would fail the login too, so say
             // why up front (CLIENT-024).
@@ -431,6 +494,18 @@ private struct SignInForm: View {
                     .font(.system(size: 13))
                     .foregroundStyle(VirtueBrand.bad)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // A custom server's accounts are made on its own website.
+            if CustomServer.server(fromInput: coordinator.serverAddress) == nil {
+                Link(
+                    "Don't have an account? Sign up",
+                    destination: WebAppLink.url("/signup", webAppUrl: nil)
+                )
+                .font(.system(size: 13))
+                .foregroundStyle(VirtueBrand.link)
+                .pointingHandCursor()
+                .frame(maxWidth: .infinity)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -466,19 +541,21 @@ private struct InputStyle: ViewModifier {
 
 private struct StatusFocus: View {
     @ObservedObject var coordinator: MonitoringCoordinator
+    let onReport: () -> Void
     let onStop: () -> Void
     @Environment(\.openURL) private var openURL
 
-    /// Partners are managed in the web app, not from this client.
-    private let partnersURL = URL(string: "https://app.virtueinitiative.org/partners")!
+    /// Partners are managed in the web app, not from this client. A
+    /// self-hosted server names its own (CLIENT-034).
+    private var partnersURL: URL { WebAppLink.url("/partners", status: coordinator.coreStatus) }
 
     private var state: HomeState { coordinator.homeState }
 
     /// A missing count means unknown, not zero, so it never claims there are
     /// no partners.
     private var partnersTitle: String {
-        guard let count = coordinator.coreStatus?.partnerCount else { return "Manage partners" }
-        return count > 0 ? "Add more partners" : "Add partners"
+        guard let count = coordinator.coreStatus?.partnerCount else { return "Manage Partners" }
+        return count > 0 ? "Add More Partners" : "Add Partners"
     }
 
     var body: some View {
@@ -501,6 +578,25 @@ private struct StatusFocus: View {
                         coordinator.restartApp()
                     }
                     .buttonStyle(VirtueButtonStyle(prominent: true, large: true))
+                } else if state == .paused {
+                    // CLIENT-011: resumes without asking.
+                    Button("Resume Monitoring") {
+                        coordinator.resumeMonitoring()
+                    }
+                    .buttonStyle(VirtueButtonStyle(prominent: true, large: true))
+                    .disabled(coordinator.isResuming)
+                    if let error = coordinator.resumeError {
+                        Text(error)
+                            .font(.system(size: 13))
+                            .foregroundStyle(VirtueBrand.bad)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else if state == .needsAttention {
+                    Button("Report an Issue", action: onReport)
+                        .buttonStyle(VirtueButtonStyle(prominent: true, large: true))
+                    Button("Stop Monitoring & Quit", action: onStop)
+                        .buttonStyle(VirtueButtonStyle(large: true))
                 } else {
                     Button(partnersTitle) {
                         openURL(partnersURL)
@@ -512,6 +608,13 @@ private struct StatusFocus: View {
             }
             .frame(maxWidth: 300)
             .padding(.top, 10)
+
+            // CLIENT-033: below the main actions, while signed in.
+            if let announcement = coordinator.coreStatus?.announcement {
+                AnnouncementBanner(announcement)
+                    .frame(maxWidth: 300)
+                    .padding(.top, 6)
+            }
         }
         .frame(maxWidth: .infinity)
     }
@@ -519,7 +622,8 @@ private struct StatusFocus: View {
     private var ringSymbol: String {
         switch state {
         case .active: return "checkmark"
-        case .stopped: return "exclamationmark"
+        case .stopped, .needsAttention: return "exclamationmark"
+        case .paused: return "pause"
         default: return "ellipsis"
         }
     }
@@ -529,12 +633,19 @@ private struct StatusFocus: View {
         case .stopped:
             return (coordinator.unexpectedStopMessage ?? "")
                 .replacingOccurrences(of: "\n\n", with: " ")
+        case .paused:
+            guard let since = coordinator.coreStatus?.monitoringStoppedAtMs else {
+                return "Monitoring is paused on this device."
+            }
+            return "Monitoring has been paused on this device since \(shortTime(since))."
+        case .needsAttention:
+            return "Recent screenshot captures failed."
         case .active:
             let last =
                 coordinator.coreStatus?.lastScreenshotAtMs.map {
                     " Last screenshot at \(shortTime($0))."
                 } ?? ""
-            return "Virtue is capturing your main display.\(last)"
+            return "Virtue is capturing every display.\(last)"
         default:
             return "Virtue is getting ready. The first screenshot is taken within a few minutes."
         }
@@ -551,7 +662,7 @@ private struct WhatVirtueMonitorsView: View {
             Card {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(
-                        "Virtue takes a screenshot of your main display about every 5 minutes. Screenshots are blurred, have text blacked out, and can only be seen by you and your partners."
+                        "Virtue takes a screenshot of every display about every 5 minutes. Screenshots are blurred, have text blacked out, and can only be seen by you and your partners."
                     )
                     .font(.system(size: 14))
                     .foregroundStyle(VirtueBrand.text)
@@ -570,6 +681,17 @@ private struct WhatVirtueMonitorsView: View {
             .padding(24)
             .frame(maxWidth: .infinity)
         }
+    }
+}
+
+// MARK: - Licenses
+
+/// The whole third party notices file (CLIENT-038), as selectable text.
+private struct LicensesView: View {
+    private let notices = ThirdPartyNotices.load() ?? ThirdPartyNotices.missingMessage
+
+    var body: some View {
+        NoticesTextView(text: notices)
     }
 }
 

@@ -5,20 +5,43 @@ import VirtueKit
 @main
 struct VirtueIOSApp: App {
     @StateObject private var coordinator = MonitoringCoordinator()
+    @StateObject private var ageAssurance = AgeAssurance()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
-            ContentView(coordinator: coordinator)
-                .onOpenURL { coordinator.handleOpenURL($0) }
-                .tint(VirtueBrand.accent)
-                .preferredColorScheme(.light)
+            Group {
+                if ageAssurance.gate == .allowed {
+                    ContentView(coordinator: coordinator)
+                } else {
+                    AgeGateView(ageAssurance: ageAssurance)
+                }
+            }
+            .onOpenURL { coordinator.handleOpenURL($0) }
+            .tint(VirtueBrand.accent)
+            .preferredColorScheme(.light)
+            .task { await ageAssurance.check() }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active && ageAssurance.gate != .allowed
+                    && ageAssurance.gate != .checking
+                {
+                    Task { await ageAssurance.check() }
+                }
+            }
+            .onChange(of: ageAssurance.gate) { gate in
+                // The Terms of Use don't allow this account, so stop monitoring
+                // as well as hiding the app.
+                if gate == .underMinimumAge && coordinator.loggedIn {
+                    coordinator.logout()
+                }
+            }
         }
     }
 }
 
 /// Home is the root. The menu and every screen under it are pushed.
 enum Route: Hashable {
-    case menu, setupSteps, statusDetails, whatVirtueMonitors, reportIssue
+    case menu, setupSteps, statusDetails, whatVirtueMonitors, reportIssue, licenses
 }
 
 struct ContentView: View {
@@ -48,6 +71,8 @@ struct ContentView: View {
                         ReportBugSheet(coordinator: coordinator) {
                             showReportSent = true
                         }
+                    case .licenses:
+                        LicensesView()
                     }
                 }
         }
@@ -56,7 +81,7 @@ struct ContentView: View {
         .onChange(of: coordinator.loggedIn) { loggedIn in
             if !loggedIn { path = [] }
         }
-        .alert("Report sent", isPresented: $showReportSent) {
+        .alert("Report Sent", isPresented: $showReportSent) {
             Button("OK") {}
         } message: {
             Text("Thanks, your report was sent to the Virtue Initiative team.")
@@ -77,7 +102,7 @@ struct ContentView: View {
             }
         } message: {
             Text(
-                "Signing out will deactivate this device and stop monitoring. Anyone monitoring you may be alerted. Logging in again will create a new device."
+                "Signing out will deactivate this device and stop monitoring. Anyone monitoring you may be alerted. Signing back in restores this device and alerts them again."
             )
         }
     }
@@ -104,6 +129,7 @@ private struct HomeView: View {
                 VStack(alignment: .leading, spacing: 28) {
                     header
                     focus { proxy.scrollTo(Self.topID, anchor: .top) }
+                    LegalLinks()
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
@@ -146,7 +172,7 @@ private struct HomeView: View {
             SignInForm(coordinator: coordinator)
         case .needsSetup, .needsPermission:
             SetupWizard(coordinator: coordinator, onStepChange: scrollToTop)
-        case .active, .paused:
+        case .active, .waiting, .needsAttention, .paused:
             StatusFocus(coordinator: coordinator, onPause: onPause)
         }
     }
@@ -155,9 +181,10 @@ private struct HomeView: View {
 private struct SignInForm: View {
     @ObservedObject var coordinator: MonitoringCoordinator
     @State private var isPasswordVisible = false
+    @State private var showSignInConsent = false
     @FocusState private var focus: Field?
 
-    private enum Field { case email, password, deviceName }
+    private enum Field { case email, password, deviceName, server }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -219,6 +246,26 @@ private struct SignInForm: View {
                 .focused($focus, equals: .deviceName)
                 .onSubmit { signIn() }
                 .fieldStyle()
+
+                // CLIENT-034: the server is chosen here and nowhere else, so
+                // it can only change by signing out first. It sits under
+                // Advanced so most users never see it.
+                DisclosureGroup(isExpanded: $coordinator.advancedExpanded) {
+                    TextField("Custom server URL", text: $coordinator.serverAddress)
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.go)
+                        .focused($focus, equals: .server)
+                        .onSubmit { signIn() }
+                        .fieldStyle()
+                        .padding(.top, 8)
+                } label: {
+                    Text("Advanced")
+                        .font(.subheadline)
+                }
+                .disclosureGroupStyle(AccordionStyle())
             }
 
             Button(coordinator.isSigningIn ? "Signing In…" : "Sign In") {
@@ -234,19 +281,35 @@ private struct SignInForm: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Link(
-                "Don't have an account? Sign up",
-                destination: URL(string: "https://app.virtueinitiative.org/signup")!
+            // A custom server's accounts are made on its own website.
+            if CustomServer.server(fromInput: coordinator.serverAddress) == nil {
+                Link(
+                    "Don't have an account? Sign up",
+                    destination: WebAppLink.url("/signup", webAppUrl: nil)
+                )
+                .font(.subheadline)
+                .foregroundStyle(VirtueBrand.link)
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+        }
+        // App Review 2.5.14 requires explicit consent before an app records
+        // user activity, so every sign-in asks first. Keep the description in
+        // step with WhatVirtueMonitorsView.
+        .alert("Allow Virtue to monitor Safari?", isPresented: $showSignInConsent) {
+            Button("Cancel", role: .cancel) {}
+            Button("Agree and Sign In") {
+                coordinator.login()
+            }
+        } message: {
+            Text(
+                "After you sign in and turn on the Safari extension, Virtue takes a screenshot of the web page you are viewing in Safari about every 5 minutes. Screenshots are blurred, text is blacked out, and they are encrypted before upload. The accountability partners you invite can view them. Your partners may be alerted if you pause monitoring or sign out."
             )
-            .font(.subheadline)
-            .foregroundStyle(VirtueBrand.link)
-            .frame(maxWidth: .infinity, minHeight: 44)
         }
     }
 
     private func signIn() {
         focus = nil
-        coordinator.login()
+        showSignInConsent = true
     }
 }
 
@@ -273,24 +336,26 @@ private struct StatusFocus: View {
     let onPause: () -> Void
     @Environment(\.openURL) private var openURL
 
-    /// Partners are managed in the web app, not from this client.
-    private let partnersURL = URL(string: "https://app.virtueinitiative.org/partners")!
+    /// Partners are managed in the web app, not from this client. A
+    /// self-hosted server names its own (CLIENT-034).
+    private var partnersURL: URL { WebAppLink.url("/partners", status: coordinator.coreStatus) }
 
     private var paused: Bool { coordinator.monitoringState == .paused }
+    private var needsAttention: Bool { coordinator.monitoringState == .needsAttention }
     /// A missing count means unknown, not zero, so it never claims there are
     /// no partners.
     private var partnersTitle: String {
-        guard let count = coordinator.coreStatus?.partnerCount else { return "Manage partners" }
-        return count > 0 ? "Add more partners" : "Add partners"
+        guard let count = coordinator.coreStatus?.partnerCount else { return "Manage Partners" }
+        return count > 0 ? "Add More Partners" : "Add Partners"
     }
 
     var body: some View {
         VStack(spacing: 14) {
             StatusRing(
-                kind: paused ? .warn : .good,
+                kind: coordinator.monitoringState.kind,
                 size: 112,
                 border: 6,
-                systemImage: paused ? "pause.fill" : "checkmark"
+                systemImage: ringSymbol
             )
             .padding(.top, 16)
             Text(coordinator.monitoringState.headline)
@@ -322,6 +387,10 @@ private struct StatusFocus: View {
                         openURL(partnersURL)
                     }
                     .buttonStyle(IOSButtonStyle(prominent: true, fullWidth: true))
+                    if needsAttention {
+                        NavigationLink("Report an Issue", value: Route.reportIssue)
+                            .buttonStyle(IOSButtonStyle(fullWidth: true))
+                    }
                     Button("Pause Monitoring", action: onPause)
                         .buttonStyle(IOSButtonStyle(fullWidth: true))
                     ExtensionCheckButton(coordinator: coordinator, style: .link)
@@ -329,13 +398,36 @@ private struct StatusFocus: View {
             }
             .frame(maxWidth: 300)
             .padding(.top, 8)
+
+            // CLIENT-033: below the main actions, while signed in.
+            if let announcement = coordinator.coreStatus?.announcement {
+                AnnouncementBanner(announcement)
+                    .frame(maxWidth: 300)
+                    .padding(.top, 6)
+            }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var ringSymbol: String {
+        switch coordinator.monitoringState {
+        case .paused: return "pause.fill"
+        case .needsAttention: return "exclamationmark"
+        case .waiting: return "ellipsis"
+        default: return "checkmark"
+        }
     }
 
     private var sentence: String {
         if paused {
             return "Monitoring is stopped on this device until you resume it."
+        }
+        if needsAttention {
+            return "Recent screenshot captures failed."
+        }
+        if coordinator.monitoringState == .waiting {
+            return "Virtue is getting ready. "
+                + "The first screenshot is taken when you next browse in Safari."
         }
         var text = "Virtue is watching Safari."
         if let lastSeen = coordinator.safariSetup.lastMessageAt {
@@ -349,6 +441,21 @@ private struct StatusFocus: View {
 }
 
 // MARK: - Menu and small screens
+
+/// App Review 5.1.1(i) requires the privacy policy to be reachable in the app,
+/// signed in or not.
+private struct LegalLinks: View {
+    var body: some View {
+        HStack(spacing: 16) {
+            Link(
+                "Privacy Policy", destination: URL(string: "https://virtueinitiative.org/privacy")!)
+            Link("Terms of Use", destination: URL(string: "https://virtueinitiative.org/terms")!)
+        }
+        .font(.footnote)
+        .foregroundStyle(VirtueBrand.link)
+        .frame(maxWidth: .infinity, minHeight: 44)
+    }
+}
 
 private struct MenuView: View {
     @ObservedObject var coordinator: MonitoringCoordinator
@@ -365,7 +472,17 @@ private struct MenuView: View {
 
             Section {
                 NavigationLink("Report an Issue", value: Route.reportIssue)
+                NavigationLink("Licenses", value: Route.licenses)
                 if coordinator.loggedIn {
+                    // App Review 5.1.1(v) requires account deletion in any app that
+                    // offers sign-up. It lives on the web Settings page (API-021),
+                    // and Apple accepts a direct link to it. A self-hosted server's
+                    // web app has its own (CLIENT-034).
+                    Link(
+                        "Delete Account",
+                        destination: WebAppLink.url("/settings", status: coordinator.coreStatus)
+                    )
+                    .foregroundStyle(VirtueBrand.bad)
                     Button(
                         coordinator.isSigningOut ? "Signing Out…" : "Sign Out", role: .destructive,
                         action: onSignOut
@@ -420,6 +537,20 @@ private struct WhatVirtueMonitorsView: View {
     }
 }
 
+// MARK: - Licenses
+
+/// The whole third party notices file (CLIENT-038), as selectable text.
+private struct LicensesView: View {
+    private let notices = ThirdPartyNotices.load() ?? ThirdPartyNotices.missingMessage
+
+    var body: some View {
+        NoticesTextView(text: notices)
+            .background(VirtueBrand.bg)
+            .navigationTitle("Licenses")
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 // MARK: - Status Details
 
 /// The status page (see `client/core/SPEC.md` CORE-010) written for users,
@@ -469,7 +600,7 @@ private struct StatusDetailsView: View {
                 DetailRow(
                     kind: .good,
                     label: "Signed in",
-                    value: status?.accountEmail ?? coordinator.accountEmail ?? "Yes",
+                    value: status?.accountEmail ?? "Yes",
                     hint: "Device: \(status?.deviceName ?? UIDevice.current.name)"
                 )
             } else {
@@ -532,7 +663,7 @@ private struct StatusDetailsView: View {
     }
 
     private var screenshotsSection: some View {
-        let pending = (status?.pendingHashCount ?? 0) + (status?.pendingBatchCount ?? 0)
+        let pending = status?.pendingBatchCount ?? 0
         return Section("Screenshots") {
             if let ms = status?.lastScreenshotAtMs {
                 DetailRow(
@@ -589,11 +720,10 @@ private struct StatusDetailsView: View {
 
     private var advancedSection: some View {
         Section {
-            DisclosureGroup("Advanced") {
+            DisclosureGroup {
                 DetailRow(label: "Device ID", value: coordinator.deviceId)
                 DetailRow(
                     label: "API URL", value: status?.apiBaseUrl ?? coordinator.currentApiBaseUrl)
-                DetailRow(label: "Hash base URL", value: status?.hashBaseUrl ?? "<default>")
                 DetailRow(
                     label: "Capture interval",
                     value: status?.captureIntervalSeconds.map { "\($0)s" }
@@ -605,7 +735,6 @@ private struct StatusDetailsView: View {
                         ?? "\(VirtueShared.defaultBatchWindowSeconds)s"
                 )
                 DetailRow(label: "Build", value: VirtueShared.buildLabel)
-                DetailRow(label: "Waiting for hash", value: "\(status?.pendingHashCount ?? 0)")
                 DetailRow(label: "Waiting in batch", value: "\(status?.pendingBatchCount ?? 0)")
                 DetailRow(label: "Pending requests", value: "\(coordinator.pendingRequestCount)")
                 DetailRow(label: "Last loop", value: coordinator.lastCoreLoop)
@@ -647,7 +776,11 @@ private struct StatusDetailsView: View {
                 )
                 .font(.footnote)
                 .foregroundStyle(VirtueBrand.textMuted)
+            } label: {
+                Text("Advanced")
+                    .font(.subheadline)
             }
+            .disclosureGroupStyle(AccordionStyle())
             .listRowBackground(VirtueBrand.surface)
         }
     }
@@ -738,15 +871,17 @@ extension MonitoringState {
         case .paused: return "Monitoring paused"
         case .needsSetup: return "Setup not finished"
         case .needsPermission: return "Safari permission needed"
+        case .needsAttention: return "Monitoring needs attention"
         case .active: return "Monitoring active"
+        case .waiting: return "Waiting for the first screenshot"
         }
     }
 
     var kind: StatusKind {
         switch self {
         case .signedOut: return .neutral
-        case .paused, .needsSetup: return .warn
-        case .needsPermission: return .bad
+        case .paused, .needsSetup, .waiting: return .warn
+        case .needsPermission, .needsAttention: return .bad
         case .active: return .good
         }
     }
@@ -762,8 +897,13 @@ extension MonitoringState {
         case .needsPermission:
             return
                 "The Safari extension is missing a permission. Allow it in Settings so Virtue can see every page."
+        case .needsAttention:
+            return "Recent screenshot captures failed."
         case .active:
             return "The Safari extension is on. Virtue takes screenshots as you browse in Safari."
+        case .waiting:
+            return "The Safari extension is on. "
+                + "The first screenshot is taken when you next browse in Safari."
         }
     }
 }
@@ -851,15 +991,20 @@ struct VirtueLogoShape: Shape {
 struct IOSButtonStyle: ButtonStyle {
     var prominent: Bool = false
     var fullWidth: Bool = false
+    /// Pill-shaped ends instead of 10pt corners, for a button in a Form row, which iOS 26 clips round.
+    var capsule: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
-        StyledButton(configuration: configuration, prominent: prominent, fullWidth: fullWidth)
+        StyledButton(
+            configuration: configuration, prominent: prominent, fullWidth: fullWidth,
+            capsule: capsule)
     }
 
     private struct StyledButton: View {
         let configuration: Configuration
         let prominent: Bool
         let fullWidth: Bool
+        let capsule: Bool
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
@@ -876,13 +1021,18 @@ struct IOSButtonStyle: ButtonStyle {
                         : (configuration.isPressed ? VirtueBrand.border : VirtueBrand.bgSubtle)
                 )
                 .foregroundStyle(prominent ? Color.white : VirtueBrand.accent)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(shape)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(prominent ? Color.clear : VirtueBrand.border, lineWidth: 1)
+                    shape.stroke(prominent ? Color.clear : VirtueBrand.border, lineWidth: 1)
                 )
                 .opacity(isEnabled ? 1 : 0.4)
                 .animation(.easeInOut(duration: 0.1), value: configuration.isPressed)
+        }
+
+        private var shape: AnyShape {
+            capsule
+                ? AnyShape(Capsule())
+                : AnyShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 }

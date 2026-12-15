@@ -1,4 +1,4 @@
-import { DAY_MS } from './digest-schedule';
+import type { Announcement, KeySuite } from '../../../shared-web/types';
 
 type SqlValue = string | number | ArrayBuffer | Uint8Array | null;
 
@@ -145,12 +145,13 @@ export async function findUserByEmail(db: D1Database, email: string) {
     settings: string;
     pub_key: ArrayBuffer | null;
     encrypted_priv_key: ArrayBuffer | null;
+    xwing_pub_key: ArrayBuffer | null;
   }>(
     db
       .prepare(
         `SELECT id, email, password_hash, password_salt, password_params_version,
                 name, email_verified, email_bounced_at, settings,
-                pub_key, encrypted_priv_key
+                pub_key, encrypted_priv_key, xwing_pub_key
          FROM users
          WHERE email = ?`,
       )
@@ -171,13 +172,16 @@ export async function findUserById(db: D1Database, userId: string) {
     settings: string;
     pub_key: ArrayBuffer | null;
     encrypted_priv_key: ArrayBuffer | null;
+    xwing_pub_key: ArrayBuffer | null;
+    encrypted_xwing_priv_key: ArrayBuffer | null;
     feature_flags: string;
     dns_filter_domain: string | null;
   }>(
     db
       .prepare(
         `SELECT id, email, name, email_verified, email_bounced_at, settings,
-                pub_key, encrypted_priv_key, feature_flags, dns_filter_domain
+                pub_key, encrypted_priv_key, xwing_pub_key, encrypted_xwing_priv_key,
+                feature_flags, dns_filter_domain
          FROM users
          WHERE id = ?`,
       )
@@ -309,6 +313,8 @@ export async function createUser(
     passwordParamsVersion: string;
     pub_key: ArrayBuffer;
     encrypted_priv_key: ArrayBuffer;
+    xwing_pub_key: ArrayBuffer;
+    encrypted_xwing_priv_key: ArrayBuffer;
     name?: string;
     email_verified?: boolean;
     timezone?: string;
@@ -319,8 +325,8 @@ export async function createUser(
       `INSERT INTO users (
         id, email, password_hash, password_salt, password_params_version,
         name, email_verified, settings,
-        pub_key, encrypted_priv_key, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        pub_key, encrypted_priv_key, xwing_pub_key, encrypted_xwing_priv_key, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       uuidToBytes(input.id),
@@ -333,6 +339,8 @@ export async function createUser(
       JSON.stringify({ email_frequency: 'weekly', timezone: input.timezone ?? 'UTC' }),
       input.pub_key,
       input.encrypted_priv_key,
+      input.xwing_pub_key,
+      input.encrypted_xwing_priv_key,
       Date.now(),
     )
     .run();
@@ -352,6 +360,8 @@ export async function updateUser(
     settings?: { email_frequency?: string; timezone?: string };
     pub_key?: ArrayBuffer;
     encrypted_priv_key?: ArrayBuffer;
+    xwing_pub_key?: ArrayBuffer;
+    encrypted_xwing_priv_key?: ArrayBuffer;
     dns_filter_domain?: string | null;
   },
 ) {
@@ -414,6 +424,16 @@ export async function updateUser(
     params.push(fields.encrypted_priv_key);
   }
 
+  if (fields.xwing_pub_key !== undefined) {
+    updates.push('xwing_pub_key = ?');
+    params.push(fields.xwing_pub_key);
+  }
+
+  if (fields.encrypted_xwing_priv_key !== undefined) {
+    updates.push('encrypted_xwing_priv_key = ?');
+    params.push(fields.encrypted_xwing_priv_key);
+  }
+
   if (fields.dns_filter_domain !== undefined) {
     updates.push('dns_filter_domain = ?');
     params.push(fields.dns_filter_domain);
@@ -430,9 +450,34 @@ export async function updateUser(
     .run();
 }
 
-// API-050: swaps the password and re-wrapped private key in one statement,
+// API-016: stores the pair only if the account has none, so a login can't replace a key.
+// Nothing is stored if the password changed since the login checked it, because the
+// private key is encrypted under that password.
+export async function addXWingKeyIfMissing(
+  db: D1Database,
+  userId: string,
+  expectedPasswordHash: string,
+  keys: { xwing_pub_key: ArrayBuffer; encrypted_xwing_priv_key: ArrayBuffer },
+) {
+  return db
+    .prepare(
+      `UPDATE users SET xwing_pub_key = ?, encrypted_xwing_priv_key = ?
+       WHERE id = ? AND password_hash = ? AND xwing_pub_key IS NULL`,
+    )
+    .bind(
+      keys.xwing_pub_key,
+      keys.encrypted_xwing_priv_key,
+      uuidToBytes(userId),
+      expectedPasswordHash,
+    )
+    .run();
+}
+
+// API-050: swaps the password and re-wrapped private keys in one statement,
 // conditioned on the hash the caller just verified so a concurrent change
-// can't be silently overwritten. Returns false if that hash no longer matches.
+// can't be silently overwritten, and on the account still having or lacking an X-Wing
+// key, so a key a login just added isn't left without its private half. Returns false if
+// either no longer holds.
 // On success, revokes every other web session and any pending reset link.
 export async function changeUserPassword(
   db: D1Database,
@@ -443,6 +488,8 @@ export async function changeUserPassword(
     password_salt: ArrayBuffer;
     password_params_version: string;
     encrypted_priv_key: ArrayBuffer;
+    // null for an account with no X-Wing key.
+    encrypted_xwing_priv_key: ArrayBuffer | null;
     keep_refresh_token_hash: string;
   },
 ) {
@@ -450,16 +497,19 @@ export async function changeUserPassword(
   const result = await db
     .prepare(
       `UPDATE users
-       SET password_hash = ?, password_salt = ?, password_params_version = ?, encrypted_priv_key = ?
-       WHERE id = ? AND password_hash = ?`,
+       SET password_hash = ?, password_salt = ?, password_params_version = ?, encrypted_priv_key = ?,
+           encrypted_xwing_priv_key = ?
+       WHERE id = ? AND password_hash = ? AND (xwing_pub_key IS NOT NULL) = ?`,
     )
     .bind(
       input.password_hash,
       input.password_salt,
       input.password_params_version,
       input.encrypted_priv_key,
+      input.encrypted_xwing_priv_key,
       userIdBytes,
       input.expected_password_hash,
+      input.encrypted_xwing_priv_key ? 1 : 0,
     )
     .run();
 
@@ -483,12 +533,51 @@ export async function changeUserPassword(
 
 export async function createDevice(
   db: D1Database,
-  input: { id: string; owner: string; name: string; platform: string },
+  input: {
+    id: string;
+    owner: string;
+    name: string;
+    platform: string;
+    app_version: string | null;
+    app_transaction_id?: string | null;
+  },
 ) {
   return db
-    .prepare('INSERT INTO devices (id, owner, name, platform, created_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(uuidToBytes(input.id), uuidToBytes(input.owner), input.name, input.platform, Date.now())
+    .prepare(
+      `INSERT INTO devices (id, owner, name, platform, app_version, app_transaction_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      uuidToBytes(input.id),
+      uuidToBytes(input.owner),
+      input.name,
+      input.platform,
+      input.app_version,
+      input.app_transaction_id ?? null,
+      Date.now(),
+    )
     .run();
+}
+
+/**
+ * API-072: the devices still signed in from one App Store download that were
+ * registered no later than `registeredBy` (ms).
+ */
+export async function listLiveDeviceIdsByAppTransactionId(
+  db: D1Database,
+  appTransactionId: string,
+  registeredBy: number,
+) {
+  const rows = await allWithUuidFields<{ id: string }>(
+    db
+      .prepare(
+        `SELECT id FROM devices
+         WHERE app_transaction_id = ? AND deleted_at IS NULL AND created_at <= ?`,
+      )
+      .bind(appTransactionId, registeredBy),
+    ['id'],
+  );
+  return rows.map((row) => row.id);
 }
 
 export async function findDeviceById(db: D1Database, deviceId: string) {
@@ -497,16 +586,80 @@ export async function findDeviceById(db: D1Database, deviceId: string) {
     owner: string;
     name: string;
     platform: string;
+    app_version: string | null;
     dns_filter_disabled: number;
     created_at: number;
   }>(
     db
       .prepare(
-        'SELECT id, owner, name, platform, dns_filter_disabled, created_at FROM devices WHERE id = ?',
+        'SELECT id, owner, name, platform, app_version, dns_filter_disabled, created_at FROM devices WHERE id = ?',
       )
       .bind(uuidToBytes(deviceId)),
     ['id', 'owner'],
   );
+}
+
+/**
+ * API-035: the device a sign-in asks to restore, if the account owns it (soft-deleted or
+ * not). `last_batch_at` is when it last uploaded, the gap an email reports for a device
+ * that was never signed out. batches has no index on device_id, so the subquery reads
+ * the owner's primary key range, as the device list does.
+ */
+export async function findOwnedDeviceForRestore(db: D1Database, deviceId: string, ownerId: string) {
+  return firstWithUuidFields<{
+    id: string;
+    owner: string;
+    name: string;
+    platform: string;
+    dns_filter_disabled: number;
+    deleted_at: number | null;
+    last_batch_at: number | null;
+  }>(
+    db
+      .prepare(
+        `SELECT d.id, d.owner, d.name, d.platform, d.dns_filter_disabled, d.deleted_at,
+                (SELECT b.created_at FROM batches b
+                 WHERE b.user_id = d.owner AND b.device_id = d.id
+                 ORDER BY b.created_at DESC LIMIT 1) AS last_batch_at
+         FROM devices d WHERE d.id = ? AND d.owner = ?`,
+      )
+      .bind(uuidToBytes(deviceId), uuidToBytes(ownerId)),
+    ['id', 'owner'],
+  );
+}
+
+// API-035: a restored device is signed in again as a new registration would sign it in.
+// One batch, so a failure cannot leave it with its old sessions or still signed out.
+export async function restoreDevice(
+  db: D1Database,
+  deviceId: string,
+  input: {
+    name: string;
+    platform: string;
+    app_version: string | null;
+    app_transaction_id?: string | null;
+  },
+) {
+  const id = uuidToBytes(deviceId);
+  await db.batch([
+    db.prepare('DELETE FROM device_sessions WHERE device_id = ?').bind(id),
+    db
+      .prepare(
+        `UPDATE devices SET deleted_at = NULL, name = ?, platform = ?, app_version = ?,
+                app_transaction_id = ?
+         WHERE id = ?`,
+      )
+      .bind(input.name, input.platform, input.app_version, input.app_transaction_id ?? null, id),
+  ]);
+}
+
+// API-036: callers write only when the version changed, so a settings fetch
+// or batch upload usually costs no write.
+export async function setDeviceAppVersion(db: D1Database, deviceId: string, appVersion: string) {
+  await db
+    .prepare('UPDATE devices SET app_version = ? WHERE id = ?')
+    .bind(appVersion, uuidToBytes(deviceId))
+    .run();
 }
 
 export async function findOwnedDevice(db: D1Database, deviceId: string, ownerId: string) {
@@ -620,15 +773,21 @@ export async function listDevicesForOwners(db: D1Database, ownerIds: string[]) {
     name: string;
     platform: string;
     dns_filter_disabled: number;
+    last_batch_at: number | null;
     created_at: number;
     deleted_at: number | null;
   }>(
     db
       .prepare(
-        // No batches here (API-029): a device's last upload is derived by the web
-        // app from the batches /data already sends it, and status comes from the
-        // hash server's last_received (hashGetMany in lib/hash-server.ts).
-        `SELECT d.id, d.owner, d.name, d.platform, d.dns_filter_disabled, d.created_at, d.deleted_at
+        // No batch list here (API-029): last_batch_at is the end_time of the device's most
+        // recently stored batch. batches has no index on device_id (it cost a write per
+        // batch), so the subquery walks the owner's primary key range, newest first, and
+        // stops at the device's first row.
+        `SELECT d.id, d.owner, d.name, d.platform, d.dns_filter_disabled,
+                (SELECT b.end_time FROM batches b
+                 WHERE b.user_id = d.owner AND b.device_id = d.id
+                 ORDER BY b.created_at DESC LIMIT 1) AS last_batch_at,
+                d.created_at, d.deleted_at
          FROM devices d
          WHERE d.owner IN (${placeholders(ownerIds.length)})
          ORDER BY d.created_at DESC`,
@@ -646,7 +805,6 @@ export async function createBatch(
     device_id: string;
     start_time: number;
     end_time: number;
-    end_hash: ArrayBuffer;
     access_keys: Uint8Array;
     version: string;
     high_risk_count?: number;
@@ -663,7 +821,7 @@ export async function createBatch(
          id, user_id, device_id, start_time, end_time, end_hash, access_keys,
          version, high_risk_count, medium_risk_count, created_at
        )
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       SELECT ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?
        WHERE EXISTS (SELECT 1 FROM devices WHERE id = ?)`,
     )
     .bind(
@@ -672,7 +830,6 @@ export async function createBatch(
       deviceIdBytes,
       input.start_time,
       input.end_time,
-      input.end_hash,
       input.access_keys,
       input.version,
       input.high_risk_count ?? 0,
@@ -689,7 +846,12 @@ export async function listBatches(db: D1Database, ownerIds: string[], filters: {
   }
 
   const params: SqlValue[] = ownerIds.map(uuidToBytes);
-  let query = `SELECT id, user_id, device_id, start_time, end_time, end_hash, access_keys, version, created_at
+  // D1 returns a BLOB as an array of numbers, which for every batch's wrapped keys can
+  // exhaust the Worker's memory, so access_keys is read as one hex string.
+  let query = `SELECT id, user_id, device_id, start_time, end_time,
+                 CASE typeof(access_keys) WHEN 'blob' THEN hex(access_keys) ELSE access_keys END
+                   AS access_keys,
+                 version, created_at
                FROM batches
                WHERE user_id IN (${placeholders(ownerIds.length)})`;
 
@@ -706,9 +868,8 @@ export async function listBatches(db: D1Database, ownerIds: string[], filters: {
     device_id: string;
     start_time: number;
     end_time: number;
-    // BLOBs. access_keys is still JSON text on rows from before it became msgpack.
-    end_hash: unknown;
-    access_keys: unknown;
+    // The msgpack BLOB in hex, or JSON text on rows from before it became msgpack.
+    access_keys: string;
     version: string;
     created_at: number;
   }>(db.prepare(query).bind(...params), ['id', 'user_id', 'device_id']);
@@ -819,10 +980,10 @@ const BATCH_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000;
  * - screenshots: each batch counts its overlap with the window in capture
  *   intervals, rounded, and at least 1. With critical and warning (the
  *   batches' high and medium risk counts), these add up to the user's totals.
- * - first_day, last_day: the whole days the batches overlap, counted from the
- *   later of the window start and the device's created_at, which is how a
- *   digest reports missing days. Both are null for batches from before the
- *   device existed, and the sums are null too for a device with no batches.
+ * - first_day, last_day: the indexes in `window.days` of the local days the
+ *   batches overlap, after the device's created_at, which is how a digest
+ *   reports missing days. Both are null for batches from before the device
+ *   existed, and the sums are null too for a device with no batches.
  *
  * The statement is driven from devices because most users have one, and the
  * batches primary key can't seek on device_id: each device reads the user's
@@ -832,7 +993,7 @@ const BATCH_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000;
 export async function listDigestActivity(
   db: D1Database,
   userIds: string[],
-  window: { start: number; end: number },
+  window: { start: number; end: number; days: Array<{ start: number }> },
   captureIntervalMs: number,
 ) {
   return allWithUuidFields<{
@@ -852,7 +1013,7 @@ export async function listDigestActivity(
         // end_time to the time it was stored, so created_at >= end_time. The created_at
         // bound lets the (user_id, created_at, id) primary key skip everything well
         // before the window instead of reading each user's whole retention period.
-        // ?1 window end, ?2 window start, ?3 capture interval, ?4 one day,
+        // ?1 window end, ?2 window start, ?3 capture interval, ?4 the start of each local day in the window as a JSON array,
         // ?5 created_at bound, ?6 the user IDs as a JSON array of hex strings.
         `SELECT d.id, d.owner, d.name, d.created_at,
                 CAST(SUM(MAX(1, ROUND((MIN(b.end_time, ?1) - MAX(b.start_time, ?2)) * 1.0 / ?3)))
@@ -860,11 +1021,12 @@ export async function listDigestActivity(
                 SUM(b.high_risk_count) AS critical,
                 SUM(b.medium_risk_count) AS warning,
                 CASE WHEN b.end_time > MAX(?2, d.created_at)
-                     THEN CAST((MAX(b.start_time, MAX(?2, d.created_at)) - MAX(?2, d.created_at))
-                               / ?4 AS INTEGER)
+                     THEN (SELECT COUNT(*) FROM json_each(?4)
+                           WHERE value <= MAX(b.start_time, ?2, d.created_at)) - 1
                 END AS first_day,
                 CASE WHEN b.end_time > MAX(?2, d.created_at)
-                     THEN CAST((MIN(b.end_time, ?1) - 1 - MAX(?2, d.created_at)) / ?4 AS INTEGER)
+                     THEN (SELECT COUNT(*) FROM json_each(?4)
+                           WHERE value <= MIN(b.end_time, ?1) - 1) - 1
                 END AS last_day
          FROM devices d
          LEFT JOIN batches b
@@ -878,7 +1040,7 @@ export async function listDigestActivity(
         window.end,
         window.start,
         captureIntervalMs,
-        DAY_MS,
+        JSON.stringify(window.days.map((day) => day.start)),
         window.start - BATCH_CLOCK_SKEW_MS,
         JSON.stringify(userIds.map((id) => normalizeUuidString(id).replace(/-/g, ''))),
       ),
@@ -1084,25 +1246,30 @@ export async function deletePartnerById(db: D1Database, partnerId: string) {
   return db.prepare('DELETE FROM partners WHERE id = ?').bind(uuidToBytes(partnerId)).run();
 }
 
-// Also returns the owner's flag overrides (API-061) and DNS check domain (CORE-028),
+type AccessRecipientRow = {
+  id: string;
+  pub_key: ArrayBuffer | null;
+  xwing_pub_key: ArrayBuffer | null;
+};
+
+// Also returns the owner's flag overrides (API-061) and DNS check domain (CORE-029),
 // since the owner's row is already being read here for their public key.
 export async function listBatchAccessRecipientsForOwner(db: D1Database, ownerId: string) {
   const [owner, partners] = await Promise.all([
-    firstWithUuidFields<{
-      id: string;
-      pub_key: ArrayBuffer | null;
-      feature_flags: string;
-      dns_filter_domain: string | null;
-    }>(
+    firstWithUuidFields<
+      AccessRecipientRow & { feature_flags: string; dns_filter_domain: string | null }
+    >(
       db
-        .prepare('SELECT id, pub_key, feature_flags, dns_filter_domain FROM users WHERE id = ?')
+        .prepare(
+          'SELECT id, pub_key, xwing_pub_key, feature_flags, dns_filter_domain FROM users WHERE id = ?',
+        )
         .bind(uuidToBytes(ownerId)),
       ['id'],
     ),
-    allWithUuidFields<{ id: string; pub_key: ArrayBuffer | null }>(
+    allWithUuidFields<AccessRecipientRow>(
       db
         .prepare(
-          `SELECT recipient.id AS id, recipient.pub_key
+          `SELECT recipient.id AS id, recipient.pub_key, recipient.xwing_pub_key
            FROM partners p
            JOIN users recipient ON recipient.id = p.watcher_user_id
            WHERE p.watching_user_id = ? AND p.status = 'accepted'`,
@@ -1114,7 +1281,7 @@ export async function listBatchAccessRecipientsForOwner(db: D1Database, ownerId:
 
   return {
     recipients: [
-      ...(owner?.pub_key ? [{ id: owner.id, pub_key: owner.pub_key }] : []),
+      ...(owner?.pub_key ? [owner] : []),
       ...partners.filter((partner) => partner.pub_key),
     ],
     ownerFlagOverrides: parseFlagOverrides(owner?.feature_flags ?? null),
@@ -1335,18 +1502,26 @@ export async function deleteSessionByRefreshTokenHash(
 
 export async function createLockedPassword(
   db: D1Database,
-  input: { id: string; owner_id: string; label: string; wrapped_value: string; created_at: number },
+  input: {
+    id: string;
+    owner_id: string;
+    label: string;
+    wrapped_value: string;
+    suite: KeySuite;
+    created_at: number;
+  },
 ) {
   return db
     .prepare(
-      `INSERT INTO locked_passwords (id, owner_id, label, wrapped_value, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO locked_passwords (id, owner_id, label, wrapped_value, suite, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       uuidToBytes(input.id),
       uuidToBytes(input.owner_id),
       input.label,
       input.wrapped_value,
+      input.suite,
       input.created_at,
     )
     .run();
@@ -1358,13 +1533,14 @@ export async function findOwnedLockedPassword(db: D1Database, id: string, ownerI
     owner_id: string;
     label: string;
     wrapped_value: string;
+    suite: KeySuite;
     accessed_at: number | null;
     deleted_at: number | null;
     created_at: number;
   }>(
     db
       .prepare(
-        `SELECT id, owner_id, label, wrapped_value, accessed_at, deleted_at, created_at
+        `SELECT id, owner_id, label, wrapped_value, suite, accessed_at, deleted_at, created_at
          FROM locked_passwords
          WHERE id = ? AND owner_id = ?`,
       )
@@ -1601,5 +1777,92 @@ export async function setUserFlagOverride(
           )
           .bind(path, enabled ? 'true' : 'false', email);
   const result = await statement.run();
+  return result.meta.changes > 0;
+}
+
+// ── Announcements (API-068) ──────────────────────────────────────────────────
+
+type AnnouncementRow = Omit<Announcement, 'platforms'> & { platforms: string | null };
+
+// Platforms are stored as a JSON array. Anything else counts as every platform
+// rather than failing a device's settings request.
+function parseAnnouncementPlatforms(json: string | null): string[] | null {
+  if (json === null) return null;
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+// Newest first, which is the order API-069 returns and API-068 picks from.
+export async function listAnnouncements(db: D1Database): Promise<Announcement[]> {
+  const rows = await allWithUuidFields<AnnouncementRow>(
+    db.prepare(
+      `SELECT id, message, url, level, platforms, below_version, created_at
+       FROM announcements
+       ORDER BY created_at DESC, id DESC`,
+    ),
+    ['id'],
+  );
+  return rows.map((row) => ({ ...row, platforms: parseAnnouncementPlatforms(row.platforms) }));
+}
+
+export async function createAnnouncement(db: D1Database, input: Announcement) {
+  await db
+    .prepare(
+      `INSERT INTO announcements (id, message, url, level, platforms, below_version, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      uuidToBytes(input.id),
+      input.message,
+      input.url,
+      input.level,
+      input.platforms === null ? null : JSON.stringify(input.platforms),
+      input.below_version,
+      input.created_at,
+    )
+    .run();
+}
+
+// API-074: reading one announcement so an edit can keep its id and created_at.
+export async function getAnnouncement(db: D1Database, id: string): Promise<Announcement | null> {
+  const statement = db
+    .prepare(
+      `SELECT id, message, url, level, platforms, below_version, created_at
+       FROM announcements WHERE id = ?`,
+    )
+    .bind(uuidToBytes(id));
+  const row = await firstWithUuidFields<AnnouncementRow>(statement, ['id']);
+  return row ? { ...row, platforms: parseAnnouncementPlatforms(row.platforms) } : null;
+}
+
+// API-074: created_at is deliberately not updated.
+export async function updateAnnouncement(db: D1Database, input: Announcement) {
+  const result = await db
+    .prepare(
+      `UPDATE announcements
+       SET message = ?, url = ?, level = ?, platforms = ?, below_version = ?
+       WHERE id = ?`,
+    )
+    .bind(
+      input.message,
+      input.url,
+      input.level,
+      input.platforms === null ? null : JSON.stringify(input.platforms),
+      input.below_version,
+      uuidToBytes(input.id),
+    )
+    .run();
+  return result.meta.changes > 0;
+}
+
+export async function deleteAnnouncement(db: D1Database, id: string) {
+  const result = await db
+    .prepare('DELETE FROM announcements WHERE id = ?')
+    .bind(uuidToBytes(id))
+    .run();
   return result.meta.changes > 0;
 }

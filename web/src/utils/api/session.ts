@@ -1,4 +1,4 @@
-import { api, setUnauthorizedHandler, User } from './api';
+import { api, setUnauthorizedHandler, type KeySuite, type User } from './api';
 import { cacheClient } from '../cache/client';
 import {
   decryptBatch,
@@ -31,14 +31,73 @@ async function loadWrappingKey(): Promise<CryptoKey | null> {
   }
 }
 
+const CACHE_OWNER_STORAGE = 'virtue_cache_owner';
+
+/**
+ * WEB-013: the log cache is keyed by batch id alone, so what one account left in it must not
+ * outlive that account. A session that ended without a logout never emptied it, so the next
+ * account to sign in empties it unless it is the one that filled it.
+ */
+async function claimCache(userId: string): Promise<void> {
+  if (localStorage.getItem(CACHE_OWNER_STORAGE) === userId) return;
+  // Record the owner only once the old data is gone, so a failed wipe is tried again.
+  try {
+    await cacheClient?.clearCache();
+  } catch {
+    return;
+  }
+  localStorage.setItem(CACHE_OWNER_STORAGE, userId);
+}
+
 function clearWrappingKey(): void {
   localStorage.removeItem(WRAPPING_KEY_STORAGE);
 }
 
+/** A new key pair of `suite`, the private key encrypted under `wrappingKey` (API-002). */
+async function newEncryptedKeyPair(wrappingKey: CryptoKey, suite: KeySuite) {
+  const keyPair = await generateUserKeyPair(suite);
+  return {
+    publicKey: keyPair.publicKey.toBase64(),
+    encryptedPrivateKey: (await encryptData(wrappingKey, keyPair.privateKey)).toBase64(),
+    privateKey: keyPair.privateKeyHandle,
+  };
+}
+
+/** The key fields of a new X-Wing pair, as signup, reset and login send them. */
+async function newXWingKeys(wrappingKey: CryptoKey) {
+  const pair = await newEncryptedKeyPair(wrappingKey, 'xwing');
+  return {
+    fields: {
+      xwing_pub_key: pair.publicKey,
+      encrypted_xwing_priv_key: pair.encryptedPrivateKey,
+    },
+    privateKey: pair.privateKey,
+  };
+}
+
+/** Both new key pairs an account is created or reset with (API-010, API-014). */
+export async function newAccountKeys(wrappingKey: CryptoKey) {
+  const x25519 = await newEncryptedKeyPair(wrappingKey, 'x25519');
+  const xwing = await newXWingKeys(wrappingKey);
+  return {
+    fields: {
+      pub_key: x25519.publicKey,
+      encrypted_priv_key: x25519.encryptedPrivateKey,
+      ...xwing.fields,
+    },
+    privateKey: x25519.privateKey,
+    xwingPrivateKey: xwing.privateKey,
+  };
+}
+
+type PrivateKeys = { privateKey: CryptoKey | null; xwingPrivateKey: CryptoKey | null };
+
 export class Session {
   userId: string;
   wrappingKey: CryptoKey;
+  /** The X25519 private key. */
   privateKey: CryptoKey | null;
+  xwingPrivateKey: CryptoKey | null;
   /** The user as fetched while opening the session; see takeInitialUser. */
   private initialUser: User | null;
   private invalidated = false;
@@ -47,12 +106,13 @@ export class Session {
   private constructor(
     userId: string,
     wrappingKey: CryptoKey,
-    privateKey: CryptoKey | null,
+    keys: PrivateKeys,
     initialUser: User | null = null,
   ) {
     this.userId = userId;
     this.wrappingKey = wrappingKey;
-    this.privateKey = privateKey;
+    this.privateKey = keys.privateKey;
+    this.xwingPrivateKey = keys.xwingPrivateKey;
     this.initialUser = initialUser;
   }
 
@@ -74,15 +134,19 @@ export class Session {
       Uint8Array.fromBase64(material.password_salt),
       material.params,
     );
-    await api.login(
+    // API-016: the server keeps this pair only if the account has no X-Wing key yet.
+    const xwing = await newXWingKeys(wrappingKey);
+    await api.login({
       email,
-      passwordAuth.toBase64(),
-      Intl.DateTimeFormat().resolvedOptions().timeZone,
-    );
+      password_auth: passwordAuth.toBase64(),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...xwing.fields,
+    });
     await saveWrappingKey(wrappingKey);
     const user = await api.getUser();
-    const privateKey = await decryptStoredPrivateKey(user, wrappingKey);
-    const session = new Session(user.id, wrappingKey, privateKey, user);
+    const keys = await decryptStoredPrivateKeys(user, wrappingKey);
+    await claimCache(user.id);
+    const session = new Session(user.id, wrappingKey, keys, user);
     session.installUnauthorizedHandler();
     return session;
   }
@@ -101,21 +165,19 @@ export class Session {
       passwordSalt,
       params,
     );
-    const keyPair = await generateUserKeyPair();
-    const encryptedPrivateKey = await encryptData(wrappingKey, keyPair.privateKey);
+    const keys = await newAccountKeys(wrappingKey);
     const res = await api.signup({
       verification_token: token,
       password_auth: passwordAuth.toBase64(),
       password_salt: passwordSalt.toBase64(),
-      pub_key: keyPair.publicKey.toBase64(),
-      encrypted_priv_key: encryptedPrivateKey.toBase64(),
+      ...keys.fields,
       ...(name ? { name } : {}),
       ...(newsletterOptIn ? { newsletter_opt_in: true } : {}),
       timezone: timezone || 'UTC',
     });
     await saveWrappingKey(wrappingKey);
-    const privateKey = await importUserPrivateKey(keyPair.privateKey);
-    const session = new Session(res.user.id, wrappingKey, privateKey);
+    await claimCache(res.user.id);
+    const session = new Session(res.user.id, wrappingKey, keys);
     session.installUnauthorizedHandler();
     return session;
   }
@@ -129,8 +191,9 @@ export class Session {
     } catch {
       return null;
     }
-    const privateKey = await decryptStoredPrivateKey(user, wrappingKey);
-    const session = new Session(user.id, wrappingKey, privateKey, user);
+    const keys = await decryptStoredPrivateKeys(user, wrappingKey);
+    await claimCache(user.id);
+    const session = new Session(user.id, wrappingKey, keys, user);
     session.installUnauthorizedHandler();
     return session;
   }
@@ -157,8 +220,8 @@ export class Session {
   }
 
   /**
-   * API-050: changes the password but keeps the key pair, re-encrypting the existing
-   * private key under the new password so batches already sealed to it stay readable.
+   * API-050: changes the password but keeps the key pairs, re-encrypting the existing
+   * private keys under the new password so batches already sealed to them stay readable.
    */
   async changePassword(email: string, currentPassword: string, newPassword: string) {
     const [material, user] = await Promise.all([api.getLoginMaterial(email), api.getUser()]);
@@ -180,35 +243,35 @@ export class Session {
     } catch {
       throw new Error('Current password is incorrect.');
     }
-    const privateKey = await importUserPrivateKey(rawPrivateKey);
-    if (!(await privateKeyMatchesPublicKey(privateKey, Uint8Array.fromBase64(user.pub_key)))) {
-      throw new Error(
-        "Your encryption key doesn't match your account. Your password was not changed.",
-      );
+    const privateKey = await checkedPrivateKey(rawPrivateKey, user.pub_key, 'x25519');
+    let xwing: { raw: Uint8Array<ArrayBuffer>; key: CryptoKey } | null = null;
+    if (user.xwing_pub_key && user.encrypted_xwing_priv_key) {
+      // The password is proven above, so a failure here means the stored key is wrong.
+      const raw = await decryptBatch(
+        current.wrappingKey,
+        Uint8Array.fromBase64(user.encrypted_xwing_priv_key),
+      ).catch(() => {
+        throw new Error(KEY_MISMATCH);
+      });
+      xwing = { raw, key: await checkedPrivateKey(raw, user.xwing_pub_key, 'xwing') };
     }
 
     const passwordSalt = generateRandomKeyBytes(material.params.salt_length);
     const next = await derivePasswordMaterial(newPassword, passwordSalt, material.params);
-    const encryptedPrivateKey = await encryptData(next.wrappingKey, rawPrivateKey);
+    const rewrap = async (raw: Uint8Array) => (await encryptData(next.wrappingKey, raw)).toBase64();
 
     await api.changePassword({
       current_password_auth: current.passwordAuth.toBase64(),
       password_auth: next.passwordAuth.toBase64(),
       password_salt: passwordSalt.toBase64(),
-      encrypted_priv_key: encryptedPrivateKey.toBase64(),
+      encrypted_priv_key: await rewrap(rawPrivateKey),
+      ...(xwing ? { encrypted_xwing_priv_key: await rewrap(xwing.raw) } : {}),
     });
 
     await saveWrappingKey(next.wrappingKey);
     this.wrappingKey = next.wrappingKey;
     this.privateKey = privateKey;
-  }
-
-  async unwrapPrivateKey(encryptedPrivKey: string): Promise<void> {
-    const rawPrivateKey = await decryptBatch(
-      this.wrappingKey,
-      Uint8Array.fromBase64(encryptedPrivKey),
-    );
-    this.privateKey = await importUserPrivateKey(rawPrivateKey);
+    this.xwingPrivateKey = xwing?.key ?? null;
   }
 
   private async invalidate(): Promise<void> {
@@ -226,16 +289,34 @@ export class Session {
   }
 }
 
-async function decryptStoredPrivateKey(
-  user: User,
-  wrappingKey: CryptoKey,
-): Promise<CryptoKey | null> {
-  if (!user.encrypted_priv_key) return null;
-  try {
-    const raw = await decryptBatch(wrappingKey, Uint8Array.fromBase64(user.encrypted_priv_key));
-    return await importUserPrivateKey(raw);
-  } catch (err) {
-    console.error('Failed to restore private key', err);
-    return null;
+const KEY_MISMATCH =
+  "Your encryption key doesn't match your account. Your password was not changed.";
+
+async function checkedPrivateKey(
+  raw: Uint8Array<ArrayBuffer>,
+  publicKey: string,
+  suite: KeySuite,
+): Promise<CryptoKey> {
+  const privateKey = await importUserPrivateKey(raw, suite);
+  if (!(await privateKeyMatchesPublicKey(privateKey, Uint8Array.fromBase64(publicKey)))) {
+    throw new Error(KEY_MISMATCH);
   }
+  return privateKey;
+}
+
+async function decryptStoredPrivateKeys(user: User, wrappingKey: CryptoKey): Promise<PrivateKeys> {
+  const open = async (encrypted: string | undefined, suite: KeySuite) => {
+    if (!encrypted) return null;
+    try {
+      const raw = await decryptBatch(wrappingKey, Uint8Array.fromBase64(encrypted));
+      return await importUserPrivateKey(raw, suite);
+    } catch (err) {
+      console.error(`Failed to restore the ${suite} private key`, err);
+      return null;
+    }
+  };
+  return {
+    privateKey: await open(user.encrypted_priv_key, 'x25519'),
+    xwingPrivateKey: await open(user.encrypted_xwing_priv_key, 'xwing'),
+  };
 }

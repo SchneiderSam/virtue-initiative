@@ -1,16 +1,19 @@
 import { defineWorkersConfig } from '@cloudflare/vitest-pool-workers/config';
-import { TEST_JWT_PRIVATE_KEY, TEST_JWT_PUBLIC_KEY } from './test/jwt-test-keys';
+import { writeWranglerConfig } from '../scripts/cf-config';
+import { TEST_APP_STORE_ROOT_SHA256 } from './test/app-store-test-keys';
+
+// The pool reads bindings from a Wrangler config file, so it gets staging's from
+// cloudflare.config.ts through one generated in .cloudflare/.
+const configPath = await writeWranglerConfig('api', 'staging');
 
 export default defineWorkersConfig({
   test: {
     setupFiles: ['./test/setup.ts'],
     poolOptions: {
       workers: {
-        wrangler: { configPath: './wrangler.json', environment: 'staging' },
+        wrangler: { configPath },
         miniflare: {
           bindings: {
-            JWT_PRIVATE_KEY: TEST_JWT_PRIVATE_KEY,
-            JWT_PUBLIC_KEY: TEST_JWT_PUBLIC_KEY,
             AWS_ACCESS_KEY_ID: 'test-aws-key',
             AWS_SECRET_ACCESS_KEY: 'test-aws-secret',
             EMAIL_DELIVERY_MODE: 'log',
@@ -22,8 +25,8 @@ export default defineWorkersConfig({
             LOGIN_SALT_SECRET: 'test-login-salt-secret',
             SNS_TOPIC_ARNS:
               'arn:aws:sns:us-east-1:111111111111:old-ses-events, arn:aws:sns:us-east-1:222222222222:ses-events',
-            // Intercepted by fetchMock's hash-server test double — see test/hash-server-mock.ts.
-            HASH_SERVER_URL: 'https://example.com',
+            // Pins the test chain in test/app-store-test-keys.ts instead of Apple's root.
+            APP_STORE_ROOT_SHA256: TEST_APP_STORE_ROOT_SHA256,
           },
         },
       },

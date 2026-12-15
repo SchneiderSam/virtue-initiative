@@ -8,12 +8,12 @@ use crate::config::Config;
 use crate::daemon::{Daemon, DaemonState};
 use crate::error::CoreResult;
 use crate::model::{AuthState, BatchRecipient, DeviceCredentials, DeviceSettings, ServiceStatus};
-use crate::module::dns_filter::DnsResolver;
+use crate::module::dns_filter::{DnsCheckRunner, DnsProbe};
 use crate::module::upload::Upload;
 use crate::rng::RandomSource;
 use crate::testing::api::MockApiClient;
 use crate::testing::clock::MockClock;
-use crate::testing::dns::FakeDnsResolver;
+use crate::testing::dns::{FakeDnsCheckRunner, FakeDnsProbe};
 use crate::testing::platform::TestPlatformHooks;
 use crate::testing::rng::TestRandomSource;
 
@@ -29,9 +29,11 @@ pub struct Scenario {
     pub state_dir: PathBuf,
     pub platform: TestPlatformHooks,
     pub rng: TestRandomSource,
-    /// Scripted DNS answers for the DNS filter check (CORE-028). Every host
+    /// Scripted DNS answers for the DNS filter check (CORE-029). Every host
     /// fails to resolve until a test scripts it.
-    pub dns: FakeDnsResolver,
+    pub dns: FakeDnsProbe,
+    /// Runs DNS filter checks inline unless a test holds them (CORE-029).
+    pub dns_checks: FakeDnsCheckRunner,
 }
 
 impl Scenario {
@@ -47,8 +49,10 @@ impl Scenario {
             device_credentials: Some(DeviceCredentials {
                 device_id: "scenario-device".into(),
                 refresh_token: "scenario-device-refresh".into(),
+                server: None,
             }),
             account_email: Some("scenario@example.org".into()),
+            remembered_server: None,
         };
         let settings = DeviceSettings {
             device_id: "scenario-device".into(),
@@ -58,9 +62,10 @@ impl Scenario {
                 user_id: "scenario-user".into(),
                 // X25519 base point (u=9); any valid curve point works here.
                 pub_key_base64: "CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=".into(),
+                xwing_pub_key_base64: None,
             }],
-            hash_base_url: None,
             feature_flags: Vec::new(),
+            announcement: None,
             dns_filter_domain: None,
         };
         Self::build(Some(auth), Some(settings))
@@ -108,14 +113,16 @@ impl Scenario {
         api.serve_time(clock.clone(), 0);
         let api_handle = api.clone();
         let rng = TestRandomSource::new();
-        let dns = FakeDnsResolver::new();
+        let dns = FakeDnsProbe::new();
+        let dns_checks = FakeDnsCheckRunner::new();
         configure(&platform, &api_handle);
 
         let state_path = state_dir.join("event_state.json");
         let daemon = Daemon::new(config, platform.clone(), api, state_path)
             .expect("scenario daemon must construct")
             .with_rng(Arc::new(rng.clone()) as Arc<dyn RandomSource>)
-            .with_dns_resolver(Arc::new(dns.clone()) as Arc<dyn DnsResolver>);
+            .with_dns_probe(Arc::new(dns.clone()) as Arc<dyn DnsProbe>)
+            .with_dns_check_runner(Arc::new(dns_checks.clone()) as Arc<dyn DnsCheckRunner>);
 
         Self {
             daemon,
@@ -125,6 +132,7 @@ impl Scenario {
             platform,
             rng,
             dns,
+            dns_checks,
         }
     }
 
@@ -190,7 +198,17 @@ impl Scenario {
         password: &str,
         device_name: Option<&str>,
     ) -> CoreResult<String> {
-        self.daemon.test_login(email, password, device_name)
+        self.daemon.test_login(email, password, device_name, None)
+    }
+
+    /// Logs in to a server the user chose (CORE-028).
+    pub fn login_to_server(
+        &mut self,
+        email: &str,
+        password: &str,
+        server: &str,
+    ) -> CoreResult<String> {
+        self.daemon.test_login(email, password, None, Some(server))
     }
 
     pub fn logout(&mut self) -> CoreResult<()> {
@@ -207,7 +225,14 @@ impl Scenario {
     }
 
     pub fn note_user_start(&mut self) -> &mut Self {
-        self.daemon.test_note_user_start();
+        self.daemon.test_note_user_start(None);
+        self
+    }
+
+    /// Resumes only a stop recorded with `source`, as the queued
+    /// `queue_note_user_start(source)` does (CORE-022).
+    pub fn note_user_start_after(&mut self, source: &str) -> &mut Self {
+        self.daemon.test_note_user_start(Some(source));
         self
     }
 
@@ -237,7 +262,7 @@ impl Scenario {
         self.daemon.with_state_mut(f)
     }
 
-    /// Set the device's DNS filter check domain (CORE-028), both in the
+    /// Set the device's DNS filter check domain (CORE-029), both in the
     /// settings the daemon holds now and in the ones the mock API returns
     /// from later settings refreshes, so a batch upload doesn't undo it.
     pub fn set_dns_filter_domain(&mut self, domain: Option<&str>) -> &mut Self {

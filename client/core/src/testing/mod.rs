@@ -6,9 +6,11 @@ pub mod platform;
 pub mod rng;
 pub mod scenario;
 
-pub use api::{BatchCall, HashCall, MockApiClient, MockApiState, NotifyCall, RegisterDeviceCall};
+pub use api::{
+    BatchCall, BugReportCall, MockApiClient, MockApiState, NotifyCall, RegisterDeviceCall,
+};
 pub use clock::MockClock;
-pub use dns::FakeDnsResolver;
+pub use dns::{FakeDnsCheckRunner, FakeDnsProbe};
 pub use fixtures::{tiny_png_bytes, tiny_png_screenshot};
 pub use platform::TestPlatformHooks;
 pub use rng::TestRandomSource;
@@ -57,10 +59,13 @@ mod tests {
         let inspector = api.clone();
 
         api.register_device(
+            None,
             "alice@example.org",
             "secret",
             "test-device",
             "test-platform",
+            None,
+            None,
         )
         .unwrap();
         assert_eq!(inspector.state().register_device_calls.len(), 1);
@@ -69,7 +74,6 @@ mod tests {
         api.program_batch(Ok(crate::api::UploadedBatchResponse {
             id: "canned-batch".into(),
             settings: default_settings,
-            hash_token: "canned-hash-token".into(),
         }));
         let batch = crate::model::BatchUpload {
             start_time_ms: 0,
@@ -82,11 +86,11 @@ mod tests {
             screenshot_count: 0,
             notifications: Vec::new(),
         };
-        let response = api.upload_batch("tok", &batch).unwrap();
+        let response = api.upload_batch(None, "tok", &batch).unwrap();
         assert_eq!(response.id, "canned-batch");
         assert_eq!(inspector.state().batch_uploads.len(), 1);
 
-        let second = api.upload_batch("tok", &batch).unwrap();
+        let second = api.upload_batch(None, "tok", &batch).unwrap();
         assert_eq!(second.id, "mock-batch-1");
     }
 
@@ -103,9 +107,9 @@ mod tests {
     }
 
     #[test]
-    fn fake_dns_resolver_serves_scripted_answers_and_records_lookups() {
-        use crate::module::dns_filter::DnsResolver;
-        let dns = FakeDnsResolver::new();
+    fn fake_dns_probe_serves_scripted_answers_and_records_lookups() {
+        use crate::module::dns_filter::{DnsProbe, HandshakeError};
+        let dns = FakeDnsProbe::new();
         dns.answer("a.example", &["192.0.2.1", "::1"]);
         dns.fail("b.example");
 
@@ -116,6 +120,27 @@ mod tests {
         assert_eq!(
             dns.lookups(),
             ["a.example", "b.example", "unscripted.example"]
+        );
+
+        let addr = a[0];
+        assert!(dns.tls_handshake("a.example", addr).is_ok());
+        dns.fail_tls("a.example");
+        assert!(matches!(
+            dns.tls_handshake("a.example", addr),
+            Err(HandshakeError::NoValidCertificate(_))
+        ));
+        dns.refuse_tls("a.example");
+        assert!(matches!(
+            dns.tls_handshake("a.example", addr),
+            Err(HandshakeError::Unreachable(_))
+        ));
+        dns.serve_tls("a.example");
+        assert!(dns.tls_handshake("a.example", addr).is_ok());
+        assert_eq!(dns.handshakes().len(), 4);
+        assert!(
+            dns.handshakes()
+                .iter()
+                .all(|(h, a)| h == "a.example" && *a == addr)
         );
     }
 }

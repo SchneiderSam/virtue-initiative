@@ -16,7 +16,7 @@ describe('Per-device rate limiting (API-034)', () => {
     );
     const headers = { Authorization: `Bearer ${device.refresh_token}` };
 
-    // wrangler.json's staging RATE_LIMITER is configured for 60 requests/60s.
+    // cloudflare.config.ts's staging RATE_LIMITER is configured for 60 requests/60s.
     //
     // Miniflare's local RATE_LIMITER simulator is a plain fixed-window counter
     // keyed by `Math.floor(Date.now() / periodMs)` against the real wall clock
@@ -36,7 +36,10 @@ describe('Per-device rate limiting (API-034)', () => {
     expect(statuses).toContain(429);
 
     const limited = responses.find((res: Response) => res.status === 429)!;
-    expect(await limited.json()).toEqual({ error: 'Too many requests' });
+    expect(await limited.json()).toEqual({
+      code: 'too_many_requests',
+      error: 'Too many requests. Wait a moment and try again.',
+    });
   }, 20000); // 130 concurrent requests can outrun the default 10s timeout under CI load
 
   it('does not rate limit two different devices independently of each other', async () => {
@@ -68,14 +71,24 @@ describe('Per-device rate limiting (API-034)', () => {
 
 describe('Per-IP rate limiting of the account lookup routes (API-012, API-015)', () => {
   it('does not limit GET /user/login-material, which every login calls first (API-015)', async () => {
-    const responses = await Promise.all(
-      Array.from({ length: 130 }, () =>
-        SELF.fetch(`${BASE}/user/login-material?email=nobody%40example.com`, {
-          headers: { 'CF-Connecting-IP': 'shared-by-many-logins' },
-        }),
-      ),
-    );
-    await Promise.all(responses.map((res: Response) => res.arrayBuffer()));
+    // This route is not limited, so nothing here depends on a window: what matters is that 130
+    // calls from one IP all succeed. Unlike the limited routes below, every one of these
+    // reaches D1 (the 429 tests answer most of their burst before touching it). 130 at once
+    // has twice dropped the test runner's connection to workerd ("Network connection lost" from
+    // WorkersTestRunner.updateStackedStorage) when CI ran other files alongside, so send them
+    // in batches of 10.
+    const responses: Response[] = [];
+    for (let sent = 0; sent < 130; sent += 10) {
+      const batch = await Promise.all(
+        Array.from({ length: 10 }, () =>
+          SELF.fetch(`${BASE}/user/login-material?email=nobody%40example.com`, {
+            headers: { 'CF-Connecting-IP': 'shared-by-many-logins' },
+          }),
+        ),
+      );
+      await Promise.all(batch.map((res: Response) => res.arrayBuffer()));
+      responses.push(...batch);
+    }
     expect(responses.map((res: Response) => res.status)).not.toContain(429);
   }, 20000);
 
@@ -92,7 +105,10 @@ describe('Per-IP rate limiting of the account lookup routes (API-012, API-015)',
       expect(statuses).toContain(429);
 
       const limited = responses.find((res: Response) => res.status === 429)!;
-      expect(await limited.json()).toEqual({ error: 'Too many requests' });
+      expect(await limited.json()).toEqual({
+        code: 'too_many_requests',
+        error: 'Too many requests. Wait a moment and try again.',
+      });
 
       expect((await send(`other-${name}`)).status).toBe(okStatus);
     },

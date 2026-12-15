@@ -594,6 +594,80 @@ export function renderDeviceLoggedOutTemplate(input: {
   };
 }
 
+function formatEmailTime(ms: number) {
+  const date = new Date(ms);
+  const day = date.toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+  const time = date.toLocaleTimeString('en-US', {
+    timeZone: 'UTC',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  return `${day} at ${time} UTC`;
+}
+
+export function renderDeviceSignedBackInTemplate(input: {
+  appName: string;
+  appUrl: string;
+  recipientName?: string | null;
+  deviceName: string;
+  devicePlatform: string;
+  /** When the device signed out, or last uploaded if it never signed out. */
+  awaySince?: number | null;
+  /** True when awaySince is the sign-out time, false when it is the last upload. */
+  signedOut?: boolean;
+  ownerName?: string | null;
+  ownerEmail?: string;
+  forPartner?: boolean;
+}) {
+  const appName = normalizeAppName(input.appName);
+  const greeting = input.recipientName ? `Hi ${input.recipientName},` : 'Hi,';
+  const owner = input.ownerName?.trim() || input.ownerEmail;
+  const signedBackInLine = input.forPartner
+    ? `${owner ?? 'One of your monitored accounts'} signed the device "${input.deviceName}" (${input.devicePlatform}) back in to ${appName}.`
+    : `Your device "${input.deviceName}" (${input.devicePlatform}) signed back in to ${appName}.`;
+  const gapLine =
+    input.awaySince == null
+      ? 'It was not being monitored while it was away.'
+      : input.signedOut
+        ? `It signed out on ${formatEmailTime(input.awaySince)}, and was not being monitored until now.`
+        : `Its last report to ${appName} was on ${formatEmailTime(input.awaySince)}, and it was not being monitored after that.`;
+  const followup = input.forPartner
+    ? `The time in between shows as a gap in the activity. Reach out to ${owner ?? 'the owner of the device'} if this was unexpected.`
+    : `The time in between shows as a gap in your activity. If this was not you, check your account activity. ${HELP_LINE}`;
+  const footer = withFooter({
+    appName,
+    appUrl: input.appUrl,
+    headline: 'Device signed back in',
+    textLines: [
+      greeting,
+      '',
+      signedBackInLine,
+      gapLine,
+      followup,
+      '',
+      `Open your dashboard: ${input.appUrl}`,
+    ],
+    htmlSections: [
+      paragraph(greeting),
+      paragraph(signedBackInLine),
+      paragraph(gapLine),
+      paragraph(followup),
+      actionButton(input.appUrl, 'Open dashboard'),
+    ],
+  });
+
+  return {
+    subject: `Device signed back in to ${appName}`,
+    text: footer.text,
+    html: footer.html,
+  };
+}
+
 const alertSeverityLabels: Record<TamperSeverity, string> = {
   critical: 'High risk',
   warning: 'Medium risk',
@@ -838,11 +912,11 @@ export function renderPartnerDigestTemplate(input: {
   const missingLogHeading =
     input.cadence === 'weekly'
       ? 'Devices with at least one day without logs:'
-      : 'Devices without logs in the last 24 hours:';
+      : 'Devices without logs yesterday:';
   const missingLogLine = (log: { deviceName: string; days: string[] }) =>
     log.days.length > 0
       ? `${log.deviceName}: no logs on ${log.days.join(', ')}`
-      : `${log.deviceName}: no logs in the last 24 hours`;
+      : `${log.deviceName}: no logs yesterday`;
 
   const partnerSections = input.partnerSummaries.flatMap((summary) => {
     const owner = ownerLabel(summary);
@@ -941,6 +1015,7 @@ export function renderBugReportTemplate(input: {
   platform?: string | null;
   appVersion?: string | null;
   platformDetails?: string | null;
+  page?: string | null;
   hasLogAttachment?: boolean;
 }) {
   const details: string[] = [];
@@ -949,12 +1024,19 @@ export function renderBugReportTemplate(input: {
   if (input.platform) details.push(`Platform: ${input.platform}`);
   if (input.appVersion) details.push(`App version: ${input.appVersion}`);
   if (input.platformDetails) details.push(`Platform details: ${input.platformDetails}`);
+  if (input.page) details.push(`Page: ${input.page}`);
   if (input.hasLogAttachment) details.push('Attached: recent-logs.txt');
 
   const text = [...details, '', input.message].join('\n');
 
+  // SES rejects subjects with line breaks or other control characters, so the
+  // summary collapses each run of them to one space and counts whole code points.
+  const summary = Array.from(input.message.replace(/[\s\p{Cc}]+/gu, ' ').trim())
+    .slice(0, 80)
+    .join('');
+
   return {
-    subject: `Issue report: ${input.message.slice(0, 80)}`,
+    subject: `Issue report: ${summary}`,
     text,
     html: `<pre>${escapeHtml(text)}</pre>`,
   };

@@ -1,5 +1,6 @@
 AI
 node_modules
+/.worktrees/
 .DS_Store
 
 # Per-worktree overrides layered on top of ~/.config/virtue-dev.env — see docs/development.md.

@@ -10,7 +10,7 @@ import { http, HttpResponse } from 'msw';
 import { CURRENT_API_VERSION } from '@virtueinitiative/shared-web/api-version';
 import { server } from '../../mocks/server';
 import { TEST_USER } from '../../mocks/fixtures';
-import { importUserPrivateKey } from '../api/crypto';
+import { encryptForPublicKey, generateUserKeyPair, importUserPrivateKey } from '../api/crypto';
 import type { FeedLog } from '../../pages/Logs/types';
 
 vi.mock('@sqlite.org/sqlite-wasm', async () => {
@@ -36,13 +36,11 @@ vi.mock('@sqlite.org/sqlite-wasm', async () => {
 const API = `http://localhost:8787/${CURRENT_API_VERSION}`;
 const BLOBS = 'https://blobs.test';
 const VIEWER = TEST_USER.id;
-const ZERO_STATE = '0'.repeat(64);
 
 type VectorCase = {
   name: string;
   blob_hex: string;
   access_key_base64: string;
-  end_hash_hex: string;
   recipient_private_key_hex: string;
   events: { ts: number; type: string; risk?: number }[];
 };
@@ -66,7 +64,6 @@ type ServedBatch = {
   id: string;
   device_id?: string;
   key: VectorCase;
-  endHash?: string;
   blob?: Uint8Array | 'network-error' | 'timeout' | number;
   access_key?: string;
 };
@@ -80,7 +77,6 @@ function batchRow(b: ServedBatch, index: number) {
     device_id: b.device_id ?? 'device-1',
     start_time: Date.now() - 3_600_000,
     end_time: Date.now() - 1_800_000,
-    end_hash: b.endHash ?? b.key.end_hash_hex,
     version: 'v0.1',
     url: `${BLOBS}/${b.id}`,
     encrypted_key: b.access_key ?? b.key.access_key_base64,
@@ -171,9 +167,17 @@ async function syncAndRead(options: { force?: boolean; deviceId?: string } = {})
   return done() as { logs: FeedLog[]; error?: { kind: string; message: string } };
 }
 
-async function startSession(key: CryptoKey | null) {
+async function startSession(key: CryptoKey | null, xwingKey: CryptoKey | null = null) {
   // setSession kicks off a forced sync, so it also resets the 1 minute freshness window.
-  await send({ method: 'setSession', userId: VIEWER, privateKey: key });
+  // A real message is a structured clone, which strips the library keys' prototypes.
+  await send(
+    structuredClone({
+      method: 'setSession',
+      userId: VIEWER,
+      privateKey: key,
+      xwingPrivateKey: xwingKey,
+    }),
+  );
 }
 
 async function stats(extra: Msg = {}) {
@@ -240,53 +244,6 @@ describe('batch decryption (WEB-016)', () => {
     const { logs } = await syncAndRead();
     expect(logs).toEqual([]);
     expect(blobRequests['b-1']).toBeUndefined();
-  });
-});
-
-describe('verified and unverified events (WEB-017)', () => {
-  it('marks events from a batch whose hash chain matches as verified (WEB-017)', async () => {
-    const c = KEY_A();
-    served = [{ id: 'b-1', key: c }];
-    await startSession(await keyFor(c));
-    const { logs } = await syncAndRead();
-    expect(logs).toHaveLength(c.events.length);
-    expect(logs.every((l) => l.batch_status === 'verified')).toBe(true);
-  });
-
-  it('still returns events from a batch with a mismatched end hash, marked failed (WEB-017)', async () => {
-    const c = KEY_A();
-    served = [{ id: 'b-1', key: c, endHash: '1'.repeat(64) }];
-    await startSession(await keyFor(c));
-    const { logs } = await syncAndRead();
-    expect(logs).toHaveLength(c.events.length);
-    expect(logs.every((l) => l.batch_status === 'failed')).toBe(true);
-  });
-
-  it('marks only the tampered batch, not its neighbours (WEB-017)', async () => {
-    const good = vector('single_event_no_risk_no_data');
-    const bad = vector('unicode_strings');
-    served = [
-      { id: 'b-good', device_id: 'device-1', key: good },
-      { id: 'b-bad', device_id: 'device-2', key: bad, endHash: ZERO_STATE },
-    ];
-    await startSession(await keyFor(good));
-    const { logs } = await syncAndRead();
-    expect(logs.filter((l) => l.device_id === 'device-1').map((l) => l.batch_status)).toEqual([
-      'verified',
-    ]);
-    expect(logs.filter((l) => l.device_id === 'device-2')).toHaveLength(bad.events.length);
-    expect(
-      logs.filter((l) => l.device_id === 'device-2').every((l) => l.batch_status === 'failed'),
-    ).toBe(true);
-  });
-
-  it('keeps the unverified mark after the events are read back from the cache (WEB-017)', async () => {
-    const c = KEY_A();
-    served = [{ id: 'b-1', key: c, endHash: '2'.repeat(64) }];
-    await startSession(await keyFor(c));
-    await syncAndRead();
-    const again = await syncAndRead();
-    expect(again.logs.every((l) => l.batch_status === 'failed')).toBe(true);
   });
 });
 
@@ -388,6 +345,19 @@ describe('batches that cannot be decrypted (WEB-018)', () => {
     },
   );
 
+  it('does not count a batch with an X-Wing key as failed while the session has no X-Wing private key, and tries it again (WEB-018)', async () => {
+    const c = KEY_A();
+    const wrappedWithXWing = Buffer.alloc(1168, 1).toString('base64');
+    served = [{ id: 'b-xwing', key: c, access_key: wrappedWithXWing }];
+    await startSession(await keyFor(c));
+    await syncAndRead();
+    expect(await stats()).toMatchObject({ failedBatches: 0, decryptedBatches: 0 });
+
+    await syncAndRead({ force: true });
+    expect(blobRequests['b-xwing']).toBe(2);
+    expect(await stats()).toMatchObject({ failedBatches: 0 });
+  });
+
   it('gives each batch download 20 seconds, and tries a timed-out batch again on the next sync (WEB-018)', async () => {
     const c = KEY_A();
     const realTimeout = AbortSignal.timeout.bind(AbortSignal);
@@ -431,5 +401,37 @@ describe('batches that cannot be decrypted (WEB-018)', () => {
     expect(device1).toMatchObject({ totalBatches: 2, decryptedBatches: 0, failedBatches: 2 });
     expect(device1.totalEvents).toBe(0);
     expect(device1.failureReasons).toEqual([{ error: all.failureReasons[0].error, count: 2 }]);
+  });
+});
+
+describe('X-Wing batches (BATCH-005, WEB-016)', () => {
+  const source = KEY_A() as VectorCase & { batch_key_hex: string };
+
+  /** The vector's batch, with its batch key wrapped for `publicKey` instead. */
+  async function rewrapped(id: string, publicKey: Uint8Array<ArrayBuffer>): Promise<ServedBatch> {
+    const batchKey = hexToBytes(source.batch_key_hex);
+    const wrapped = await encryptForPublicKey(publicKey, batchKey);
+    return { id, device_id: 'device-2', key: source, access_key: wrapped.toBase64() };
+  }
+
+  it('decrypts batches of both suites in one sync (BATCH-005, WEB-016)', async () => {
+    const xwing = await generateUserKeyPair('xwing');
+    served = [{ id: 'old', key: source }, await rewrapped('new', xwing.publicKey)];
+
+    await startSession(await keyFor(source), xwing.privateKeyHandle);
+    const { logs } = await syncAndRead();
+
+    expect(await stats()).toMatchObject({ decryptedBatches: 2, failedBatches: 0 });
+    expect(logs).toHaveLength(2 * source.events.length);
+  });
+
+  it('fails a wrapped key of any other length (BATCH-005)', async () => {
+    const padded = new Uint8Array([...Uint8Array.fromBase64(source.access_key_base64), 0]);
+    served = [{ id: 'odd', key: source, access_key: padded.toBase64() }];
+
+    await startSession(await keyFor(source), (await generateUserKeyPair('xwing')).privateKeyHandle);
+    await settle();
+
+    expect(await stats()).toMatchObject({ decryptedBatches: 0, failedBatches: 1 });
   });
 });

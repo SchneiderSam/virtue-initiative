@@ -9,10 +9,13 @@ import {
   createDeviceForUser,
   extractTokenFromDelivery,
   listEmailDeliveries,
+  listWebsiteChecks,
   passwordAuthFor,
   passwordSaltFor,
   privateKeyFor,
   publicKeyFor,
+  setWebsite,
+  xwingKeysFor,
   signupAndGetCookie,
 } from './helpers';
 import {
@@ -28,12 +31,10 @@ import {
   requestPasswordResetToken,
   snapshot,
 } from './auth-helpers';
-import { installHashServerMock } from './hash-server-mock';
 
 beforeAll(() => {
   fetchMock.activate();
   fetchMock.disableNetConnect();
-  installHashServerMock();
 });
 
 beforeEach(clearDB);
@@ -63,6 +64,7 @@ async function passwordBody(email: string, tag = 'new', password = 'new-password
     password_auth: await passwordAuthFor(password),
     password_salt: await passwordSaltFor(`${email}:${tag}`),
     encrypted_priv_key: privateKeyFor(`${email}:${tag}`),
+    encrypted_xwing_priv_key: (await xwingKeysFor(`${email}:${tag}`)).encrypted_xwing_priv_key,
   };
 }
 
@@ -128,7 +130,7 @@ describe('Authentication (API-003)', () => {
     const resetToken = await requestPasswordResetToken(EMAIL);
     const foreign = [
       device.refresh_token, // a device token
-      device.token, // the hash-server JWT
+      device.token, // the placeholder hash token
       resetToken, // an emailed token
     ];
     for (const token of foreign) {
@@ -155,7 +157,7 @@ describe('Authentication (API-003)', () => {
     },
   );
 
-  it('rejects device routes with a web token, a hash-server JWT or no token with 401 (API-003)', async () => {
+  it('rejects device routes with a web token, the placeholder hash token or no token with 401 (API-003)', async () => {
     const { cookie } = await signupAndGetCookie(EMAIL);
     const device = await createDeviceForUser(EMAIL);
     for (const [method, path] of [
@@ -184,6 +186,8 @@ describe('Validation (API-004)', () => {
     password_salt: Buffer.alloc(16, 2).toString('base64'),
     pub_key: Buffer.alloc(32, 3).toString('base64'),
     encrypted_priv_key: Buffer.alloc(48, 4).toString('base64'),
+    xwing_pub_key: Buffer.alloc(1216, 5).toString('base64'),
+    encrypted_xwing_priv_key: Buffer.alloc(60, 6).toString('base64'),
   };
   const dropped = <T extends Record<string, unknown>>(body: T, key: keyof T) => {
     const { [key]: _removed, ...rest } = body;
@@ -415,6 +419,7 @@ describe('Status codes (API-006)', () => {
       password_salt: await passwordSaltFor('new@example.com'),
       pub_key: await publicKeyFor('new@example.com'),
       encrypted_priv_key: privateKeyFor('new@example.com'),
+      ...(await xwingKeysFor('new@example.com')),
     });
     expect(signup.status).toBe(200);
     expect(await signup.json()).toHaveProperty('user');
@@ -461,7 +466,10 @@ describe('POST /logout (API-018)', () => {
     );
 
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ error: 'Internal server error' });
+    expect(await res.json()).toEqual({
+      code: 'internal_error',
+      error: 'Something went wrong on our side. Try again later.',
+    });
     expect(res.headers.get('set-cookie') ?? '').toMatch(/refresh_token=;/);
     expect(logged).toHaveBeenCalledWith('[logout] failed to delete session', expect.any(Error));
   });
@@ -554,6 +562,7 @@ describe('GET /user (API-019)', () => {
       name: 'Una User',
       pub_key: await publicKeyFor(EMAIL),
       encrypted_priv_key: privateKeyFor(EMAIL),
+      ...(await xwingKeysFor(EMAIL)),
       dns_filter_domain: null,
       feature_flags: [],
     });
@@ -646,11 +655,11 @@ describe('PATCH /user (API-020)', () => {
     expect((await patch(cookie, { dns_filter_domain: 'other.example.org' })).status).toBe(200);
     expect(await domain()).toBe('other.example.org');
 
-    // Only example.com itself and its subdomains are the control domain.
-    expect((await patch(cookie, { dns_filter_domain: 'notexample.com' })).status).toBe(200);
-    expect(await domain()).toBe('notexample.com');
-    expect((await patch(cookie, { dns_filter_domain: 'example.com.net' })).status).toBe(200);
-    expect(await domain()).toBe('example.com.net');
+    // Only the control domains themselves and their subdomains are refused.
+    for (const allowed of ['notgoogle.com', 'google.com.net', 'block.example.com']) {
+      expect((await patch(cookie, { dns_filter_domain: allowed })).status).toBe(200);
+      expect(await domain()).toBe(allowed);
+    }
     expect((await patch(cookie, { dns_filter_domain: 'other.example.org' })).status).toBe(200);
 
     expect((await patch(cookie, { name: 'Renamed' })).status).toBe(200);
@@ -671,9 +680,10 @@ describe('PATCH /user (API-020)', () => {
     ['no dot', 'localhost'],
     ['an empty string', ''],
     ['only spaces', '   '],
-    ['the control domain example.com', 'example.com'],
-    ['the control domain in capitals', ' Example.COM '],
-    ['a subdomain of the control domain', 'block.example.com'],
+    ['the first control domain', 'virtueinitiative.org'],
+    ['a control domain in capitals', ' Apple.COM '],
+    ['the last control domain', 'one.one.one.one'],
+    ['a subdomain of a control domain', 'www.google.com'],
     [
       'more than 253 characters',
       `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(63)}.net`,
@@ -689,6 +699,69 @@ describe('PATCH /user (API-020)', () => {
       name: 'Before',
       dns_filter_domain: 'kept.example.net',
     });
+  });
+
+  it.each([
+    ['cannot be reached', 'unreachable'],
+    ["answers with Cloudflare's invalid certificate status", 526],
+    ["answers with Cloudflare's origin DNS error status", 530],
+  ] as const)(
+    'refuses a DNS check domain whose website %s and changes nothing (API-020)',
+    async (_name, answer) => {
+      const { cookie } = await signupAndGetCookie(EMAIL, 'password123', 'Before');
+      await patch(cookie, { dns_filter_domain: 'kept.example.net' });
+      setWebsite('nosite.example.net', answer);
+
+      const res = await patch(cookie, { name: 'After', dns_filter_domain: 'nosite.example.net' });
+
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe(
+        'Virtue could not open https://nosite.example.net. Use a domain with a working website, such as example.net.',
+      );
+      expect((await getUser(cookie)).body).toMatchObject({
+        name: 'Before',
+        dns_filter_domain: 'kept.example.net',
+      });
+    },
+  );
+
+  it('gives up on a DNS check domain whose website does not answer within 5 seconds (API-020)', async () => {
+    const { cookie } = await signupAndGetCookie(EMAIL);
+    setWebsite('slow.example.net', 'hangs');
+
+    const started = Date.now();
+    const res = await patch(cookie, { dns_filter_domain: 'slow.example.net' });
+
+    expect(res.status).toBe(400);
+    expect(Date.now() - started).toBeLessThan(8_000);
+    expect((await getUser(cookie)).body.dns_filter_domain).toBeNull();
+  });
+
+  it('accepts a DNS check domain whose website answers with any status, without following redirects (API-020)', async () => {
+    const { cookie } = await signupAndGetCookie(EMAIL);
+    setWebsite('missing.example.net', 404);
+    setWebsite('moved.example.net', 301);
+
+    expect((await patch(cookie, { dns_filter_domain: 'missing.example.net' })).status).toBe(200);
+    expect((await patch(cookie, { dns_filter_domain: 'moved.example.net' })).status).toBe(200);
+
+    expect(listWebsiteChecks()).toEqual([
+      { domain: 'missing.example.net', redirect: 'manual' },
+      { domain: 'moved.example.net', redirect: 'manual' },
+    ]);
+  });
+
+  it('checks the website only for a new or changed DNS check domain (API-020)', async () => {
+    const { cookie } = await signupAndGetCookie(EMAIL);
+    await patch(cookie, { dns_filter_domain: 'blocked.example.net' });
+
+    // The website went away, but the current domain is not checked again.
+    setWebsite('blocked.example.net', 'unreachable');
+    expect((await patch(cookie, { dns_filter_domain: 'Blocked.Example.NET' })).status).toBe(200);
+    expect((await patch(cookie, { name: 'Renamed' })).status).toBe(200);
+    expect((await patch(cookie, { dns_filter_domain: null })).status).toBe(200);
+
+    expect(listWebsiteChecks().map((check) => check.domain)).toEqual(['blocked.example.net']);
   });
 
   it('does not accept key material or the verified flag in the body (API-020)', async () => {
@@ -954,6 +1027,7 @@ describe('POST /user/password (API-050)', () => {
       password_salt: await passwordSaltFor('attacker'),
       pub_key: await publicKeyFor('attacker'),
       encrypted_priv_key: privateKeyFor('attacker'),
+      ...(await xwingKeysFor('attacker')),
     });
     expect(finalize.status).toBeGreaterThanOrEqual(400);
     expect((await login(EMAIL, 'new-password')).status).toBe(204);

@@ -2,6 +2,7 @@
 name = "virtue-text-detection"
 version = "0.0.1"
 edition = "2024"
+publish = false
 description = "Platform-agnostic OCR over captured screenshots"
 
 [[bin]]
@@ -19,6 +20,9 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSData", "NSArray", "NSError", "NSString"] }
 objc2-vision = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = [

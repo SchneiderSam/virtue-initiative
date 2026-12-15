@@ -13,7 +13,7 @@ bun run test:watch  # re-run on file changes
 ## Setup
 
 Tests run inside the Workers runtime through `@cloudflare/vitest-pool-workers`
-(`vitest.config.ts`), using the `staging` environment from `wrangler.json`. D1 and R2
+(`vitest.config.ts`), using the `staging` environment from `cloudflare.config.ts`. D1 and R2
 are real local bindings. `test/setup.ts` creates the schema. Test-only
 bindings (JWT keys, Turnstile secret, SNS topics) are set in `vitest.config.ts`.
 
@@ -24,7 +24,6 @@ bindings (JWT keys, Turnstile secret, SNS topics) are set in `vitest.config.ts`.
   `signupAndGetCookie`, `createDeviceForUser`, `batchMetadataForm`, and email helpers
   (`EMAIL_DELIVERY_MODE=log` records deliveries instead of sending them).
 - Outbound HTTP is intercepted with `fetchMock` from `cloudflare:test`.
-  `test/hash-server-mock.ts` is a test double for the hash server, and `test/setup.ts`
-  stubs Turnstile's siteverify.
+  `test/setup.ts` stubs Turnstile's siteverify.
 - The `scheduled` handler is called directly with `createExecutionContext` and
   `waitOnExecutionContext` (see `analytics.test.ts`).

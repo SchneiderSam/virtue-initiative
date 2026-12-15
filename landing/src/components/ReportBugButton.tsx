@@ -1,4 +1,4 @@
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   Alert,
   Button,
@@ -11,19 +11,38 @@ import {
 } from '@virtueinitiative/shared-web';
 import { API_URL } from '../lib/api-url';
 
-export function ReportBugButton() {
+type ReportBugButtonProps = {
+  // Without a variant the trigger is the footer's plain link-style button.
+  variant?: 'primary' | 'outline';
+  label?: string;
+};
+
+export function ReportBugButton({ variant, label = 'Report an issue' }: ReportBugButtonProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [message, setMessage] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  // 'warning' is the step shown in place of the form (LAND-011).
+  const [step, setStep] = useState<'form' | 'warning' | 'addEmail'>('form');
+  const formRef = useRef<HTMLFormElement>(null);
+  const warningRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (step === 'warning')
+      warningRef.current?.querySelector<HTMLButtonElement>('button:last-of-type')?.focus();
+    if (step === 'addEmail') {
+      formRef.current?.querySelector<HTMLInputElement>('input[type="email"]')?.focus();
+    }
+  }, [step]);
 
   function open() {
     setMessage('');
     setContactEmail('');
     setError(null);
     setSent(false);
+    setStep('form');
     dialogRef.current?.showModal();
   }
 
@@ -31,8 +50,17 @@ export function ReportBugButton() {
     dialogRef.current?.close();
   }
 
-  async function handleSubmit(e: Event) {
+  function handleSubmit(e: Event) {
     e.preventDefault();
+    if (!contactEmail.trim()) {
+      setStep('warning');
+      return;
+    }
+    void send();
+  }
+
+  async function send() {
+    setStep('form');
     setError(null);
     setSubmitting(true);
     try {
@@ -43,6 +71,7 @@ export function ReportBugButton() {
           message,
           contact_email: contactEmail.trim() || undefined,
           platform: 'web',
+          page: window.location.origin + window.location.pathname,
         }),
       );
       const response = await fetch(`${API_URL}/bug-report`, { method: 'POST', body: form });
@@ -60,9 +89,15 @@ export function ReportBugButton() {
 
   return (
     <>
-      <button type="button" class="footer-link-button" onClick={open}>
-        Report an Issue
-      </button>
+      {variant ? (
+        <Button variant={variant} type="button" onClick={open}>
+          {label}
+        </Button>
+      ) : (
+        <button type="button" class="footer-link-button" onClick={open}>
+          {label}
+        </button>
+      )}
       <Dialog dialogRef={dialogRef}>
         <DialogHeader>Report an issue</DialogHeader>
         {sent ? (
@@ -74,8 +109,27 @@ export function ReportBugButton() {
               </Button>
             </DialogActions>
           </>
-        ) : (
-          <form onSubmit={handleSubmit}>
+        ) : null}
+        {!sent && step === 'warning' && (
+          <div ref={warningRef}>
+            <p>We can&apos;t reply to you without your email address.</p>
+            <DialogActions>
+              <Button variant="ghost" type="button" onClick={send}>
+                Send anyway
+              </Button>
+              <Button variant="primary" type="button" onClick={() => setStep('addEmail')}>
+                Add email
+              </Button>
+            </DialogActions>
+          </div>
+        )}
+        {!sent && (
+          <form
+            ref={formRef}
+            onSubmit={handleSubmit}
+            // Not `hidden`: the dialog's styles set `display` on its form.
+            style={step === 'warning' ? { display: 'none' } : undefined}
+          >
             <Alert variant="info">
               If this is about your monitoring logs or screenshots, report it from the Virtue client
               app on that device instead — it can attach the relevant logs automatically.

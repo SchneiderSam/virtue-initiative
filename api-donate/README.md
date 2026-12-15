@@ -26,7 +26,7 @@ page (configured on the landing site via `PUBLIC_STRIPE_PORTAL_URL`); no server 
 ```bash
 bun install
 bun run db:migrate:local   # apply migrations to the local D1
-bun run dev                # wrangler dev on http://localhost:8788
+bun run dev                # cf dev on http://localhost:8788
 ```
 
 To exercise the webhook locally, forward Stripe events with the Stripe CLI:
@@ -68,7 +68,7 @@ launch-time values override whatever is in `.dev.vars`.
 ## Deploy
 
 Like `api/`, this worker has separate `staging` and `prod` environments defined in
-`wrangler.json`, each with its own D1 database and route:
+`cloudflare.config.ts` (selected with `--mode`), each with its own D1 database and route:
 
 - `staging` → `staging-donate`, served at
   `staging.donate-api.virtueinitiative.org`
@@ -82,20 +82,20 @@ Like `api/`, this worker has separate `staging` and `prod` environments defined 
 
 1. Create the D1 database:
    ```bash
-   wrangler d1 create donate-db           # prod
-   wrangler d1 create staging-donate-db    # staging
+   bunx cf d1 create --name donate-db --mode prod           # prod
+   bunx cf d1 create --name staging-donate-db --mode staging    # staging
    ```
-   and paste the resulting id into the matching `env.prod`/`env.staging` block in
-   `wrangler.json`.
+   and paste the resulting id into the matching `prod`/`staging` entry of `MODES` in
+   `cloudflare.config.ts`.
 2. Point a proxied (orange-clouded) DNS record in the `virtueinitiative.org` zone at each
    hostname above — Worker routes only intercept traffic for hostnames that already have a
    DNS record in the zone; they don't create one.
 3. Set secrets per environment:
    ```bash
-   wrangler secret put STRIPE_SECRET_KEY --env staging
-   wrangler secret put STRIPE_WEBHOOK_SECRET --env staging
-   wrangler secret put STRIPE_SECRET_KEY --env prod
-   wrangler secret put STRIPE_WEBHOOK_SECRET --env prod
+   bunx wrangler secret put STRIPE_SECRET_KEY --name staging-donate
+   bunx wrangler secret put STRIPE_WEBHOOK_SECRET --name staging-donate
+   bunx wrangler secret put STRIPE_SECRET_KEY --name donate
+   bunx wrangler secret put STRIPE_WEBHOOK_SECRET --name donate
    ```
 4. Apply migrations remotely:
    ```bash
@@ -143,15 +143,17 @@ bun run newsletter unsubscribe reader@example.com --env prod
 ```
 
 For a blog post, the frontmatter `subject` is the email's subject, or the `title` if it has none.
-The `title` is still the email's heading, the `author` signs off the end of the email, and the email
-links to the post. Relative links and images point at the published post, so deploy the landing
+The `title` is still the email's heading, the email ends with "Thanks for reading," and the `author` (the blog shows only the byline), and
+the email links to the post. To end it differently, set `signature` in the frontmatter, writing `\n`
+for a new line, for example `signature: "With thanks,\nAndrew"`. An empty `signature: ""` leaves the sign-off
+out. The blog page ignores it. Relative links and images point at the published post, so deploy the landing
 site before sending, and keep the post's images in its folder beside `index.md`. The landing build publishes them unchanged at
 `/blog/<folder>/<file>` (`landing/blog-assets.mjs`), because the blog page's own copies are re-encoded
 WebP, which Outlook can't show. A post marked `draft: true` can't be sent. Any other Markdown file
 works too, with its first `# Heading` as the subject. Previews and sent logs go in `.newsletter/`,
 which is gitignored because the logs list subscribers.
 
-`--env local` reads the local API's D1 (under `api/.wrangler`), which is what the dev API writes to.
+`--env local` reads the local API's D1 (under `api/.cloudflare/state`), which is what the dev API writes to.
 Set `NEWSLETTER_LANDING_URL` and `NEWSLETTER_API_URL` to the ports `launch.sh` printed so the
 unsubscribe links, and a blog post's images, point at them.
 

@@ -12,17 +12,19 @@ Some components have a SPEC.md file. These files MUST be written with RFC-like l
 
 SPEC.md is the source of truth and MUST be updated before the code is updated. They SHOULD NOT include full implementation details, but include enough to recreate something similar to the existing component.
 
-Each numbered section is tagged with a stable ID scoped to its file (e.g. `API-032`, `HASH-005`, `CORE-002`), not a positional number, so cross-references in code comments survive reordering or insertion. A new section MUST get the next unused number for its file; numbers MUST NOT be reused, even after the section they named is deleted. IDs need not stay in numeric or document order. Code comments SHOULD cite the bare ID (e.g. `HASH-005`) rather than repeating the file path:
+Each numbered section is tagged with a stable ID scoped to its file (e.g. `API-032`, `BATCH-005`, `CORE-002`), not a positional number, so cross-references in code comments survive reordering or insertion. A new section MUST get the next unused number for its file; numbers MUST NOT be reused, even after the section they named is deleted. IDs need not stay in numeric or document order. Code comments SHOULD cite the bare ID (e.g. `BATCH-005`) rather than repeating the file path:
 
 | Prefix   | File                   |
 | -------- | ---------------------- |
 | `API`    | `api/SPEC.md`          |
 | `DONATE` | `api-donate/SPEC.md`   |
 | `WEB`    | `web/SPEC.md`          |
-| `HASH`   | `hash-server/SPEC.md`  |
 | `CORE`   | `client/core/SPEC.md`  |
 | `CLIENT` | `client/SPEC.md`       |
 | `BATCH`  | `batch-format/SPEC.md` |
+| `LAND`   | `landing/SPEC.md`      |
+
+Retired IDs MUST NOT be reused: every `HASH` ID (the hash server and its spec are gone), `BATCH-006` and `WEB-017`.
 
 `web/SPEC.md` and `client/SPEC.md` describe what users see and can do in the web app and the platform client apps. The others describe server, core and wire behavior.
 
@@ -51,79 +53,14 @@ Read `TESTING.md` before writing or changing a test. In short:
 [`docs/development.md`](docs/development.md) covers setup, `launch.sh`, seeding, the shared Rust build cache, dev config files and building the Apple apps from Linux. The things agents trip on:
 
 - Start the stack with `./scripts/launch.sh` in the background, writing its output to a file. Never pipe it into `head`/`tail`, which wedges the API. Ports change every run; read them from its startup banner.
+- The Workers deploy and run through Cloudflare's `cf` CLI, not Wrangler: every `cf` command inside a Worker needs `--mode`, and D1 commands take database IDs. See "Cloudflare CLI (`cf`)" in `docs/development.md`.
 - `just seed` creates `dev@dev.com` / `devpassword` (admin; watches `sam@dev.com` and `jordan@dev.com`, same password) and a week of activity.
 - `EMAIL_DELIVERY_MODE=log` in `api/.dev.vars` prints outgoing emails, including token-bearing links, to the `[api]` log instead of sending them.
 - Check `web/` and `landing/` changes in a browser with `bunx playwright-cli` (the `playwright-cli` skill). See "Driving the web app in a browser" in `docs/development.md`.
 
 ## Cross-component contracts
 
-These five things are implemented independently in both Rust (`client/core/`) and TypeScript (`web/`) and **must stay bit-for-bit compatible**. If you change one side, you must change the other to match.
-
-The shared test vectors in `batch-format/vectors/` (BATCH-008) pin all five. Both sides' tests check them, so drift on either side fails CI.
-
-### 1. Batch wire format
-
-Rust produces, TypeScript consumes. `batch-format/SPEC.md` is the source of truth:
-
-```
-event → msgpack({ts, risk?, type, data?})
-events → msgpack([event, ...]) → gzip → AES-256-GCM(batchKey)
-wire:  nonce[12 bytes] || ciphertext+tag
-```
-
-Key files:
-
-- Rust: `client/core/src/module/upload/batch.rs`, `client/core/src/crypto.rs`
-- TypeScript: `web/src/utils/api/batch-materializer.ts`, `web/src/utils/api/crypto.ts`
-
-### 2. Per-event content hash
-
-Used to build the hash chain uploaded to `POST /hash`:
-
-```
-contentHash = sha256(msgpack-encoded event bytes, exactly as they appear in the batch)
-```
-
-See BATCH-006.
-
-Key files:
-
-- Rust: `client/core/src/crypto.rs` (`compute_event_hash`)
-- TypeScript: `web/src/utils/api/crypto.ts` (`verifyBatch`)
-
-### 3. Rolling hash state
-
-```
-new_state = sha256(current_state[32] || contentHash[32])
-```
-
-### 4. Password auth derivation
-
-Login must hash the password the same way on both platforms before sending. The salt and argon2 parameters come from `GET /user/login-material` (API-015):
-
-```
-argon2id(password, salt=password_salt, m/t/p=params, len=32)
-then HKDF-SHA256("auth", argon_output) → Base64 string sent as password_auth
-```
-
-Key files:
-
-- Rust: `client/core/src/crypto.rs` (`derive_password_auth`)
-- TypeScript: `web/src/utils/api/crypto.ts` (`derivePasswordMaterial`)
-
-### 5. HPKE key wrapping
-
-Batch keys are wrapped per-recipient using `DhkemX25519HkdfSha256 / HkdfSha256 / Aes256Gcm`.
-Wire format: `enc[kem.encSize bytes] || ciphertext`.
-
-Key files:
-
-- Rust: `client/core/src/crypto.rs`
-- TypeScript: `web/src/utils/api/crypto.ts` (`unwrapBatchKey`, `encryptForPublicKey`)
-
-The `access_keys` JSON envelope and `DeviceSettings` shape are also shared between Rust and
-the API, but are plain JSON relay shapes — not independently-reimplemented crypto — so they
-aren't listed as one of the five contracts above. See `api/SPEC.md` for their wire shapes.
+Five things are implemented independently in both Rust (`client/core/`) and TypeScript (`web/`) and **must stay bit-for-bit compatible**: the batch wire format, the per-event content hash, the rolling hash state, the password auth derivation and HPKE key wrapping. [`docs/contracts.md`](docs/contracts.md) gives each one with its files on both sides. If you change one side, you must change the other to match, and the shared vectors in `batch-format/vectors/` (BATCH-008) will fail CI until you do.
 
 ## Key invariant files
 
@@ -134,11 +71,7 @@ Read these before touching crypto, batch, or auth code:
 
 ## What not to change without full cross-component review
 
-- The AES-GCM nonce position or length (must be first 12 bytes)
-- The msgpack schema (an array at the outer level, each event double-encoded)
-- The argon2id parameters or the HKDF label strings (`"auth"`, `"key"`)
-- The JWT token `type` claim values (`"device"`, `"server"`)
-- The hash chain input (the encoded event bytes, hashed as-is)
+The list is in "What not to change without a review across components" in [`docs/contracts.md`](docs/contracts.md): the nonce layout, the msgpack schema, the Argon2id parameters and HKDF labels.
 
 ## Copy style
 
@@ -153,6 +86,10 @@ Checklist for user-facing text (website, help docs, app UI copy):
 - [ ] No sentence that only restates what the next sentence already implies
 - [ ] Instructions phrased as direct commands ("Update...", "Delete...")
 - [ ] User-facing terms match what's in the UI, not internal jargon
+
+## Roadmap
+
+`landing/src/content/roadmap.yaml` is the public "Plans and progress" page (LAND-002 to LAND-007). When your change finishes or starts one of its items, update the item in the same PR. The website deploys as soon as a PR reaches `staging`, which is before the release, so don't mark an item `shipped` until a release has shipped it. Until then, say in its description that it is coming in the next release.
 
 ## Pull requests
 

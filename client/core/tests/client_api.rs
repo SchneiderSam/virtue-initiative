@@ -11,8 +11,19 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::*;
+use virtue_core::model::Redacted;
+use virtue_core::module::status;
 use virtue_core::testing::Scenario;
-use virtue_core::{CoreError, DaemonState};
+use virtue_core::{ChosenServer, Config, CoreError, DaemonState, Reply, Request};
+
+/// Runs the closure when dropped, including while a failed assertion unwinds.
+struct StopOnDrop<F: Fn()>(F);
+
+impl<F: Fn()> Drop for StopOnDrop<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
 
 // ── CORE-007: how the methods behave ─────────────────────────────────────────
 
@@ -24,14 +35,16 @@ fn blocking_requests_are_persisted_before_they_return() {
     std::thread::scope(|scope| {
         let handle = scope.spawn(|| scenario.daemon.run_forever());
         let daemon = &scenario.daemon;
+        // A failed assertion must still stop the loop, or the scope never ends.
+        let _stop = StopOnDrop(|| daemon.request_stop());
 
-        daemon.note_user_stop("test");
+        daemon.note_user_stop("test").expect("note_user_stop");
         assert!(
             persisted(&scenario).lifecycle.monitoring_stopped,
             "note_user_stop"
         );
 
-        daemon.note_user_start();
+        daemon.note_user_start().expect("note_user_start");
         assert!(
             !persisted(&scenario).lifecycle.monitoring_stopped,
             "note_user_start"
@@ -65,6 +78,7 @@ fn flush_batch_now_returns_once_the_loop_has_applied_it() {
 
     std::thread::scope(|scope| {
         let handle = scope.spawn(|| scenario.daemon.run_forever());
+        let _stop = StopOnDrop(|| scenario.daemon.request_stop());
 
         scenario.daemon.flush_batch_now();
         let uploaded = eventually(|| !scenario.api.state().batch_uploads.is_empty());
@@ -111,6 +125,7 @@ fn request_stop_does_not_block_and_stops_the_next_loop_that_starts() {
 
     std::thread::scope(|scope| {
         let handle = scope.spawn(|| scenario.daemon.run_forever());
+        let _stop = StopOnDrop(|| scenario.daemon.request_stop());
         let stopped = eventually(|| handle.is_finished());
         if !stopped {
             // Don't hang the test run on a loop that ignored the request.
@@ -138,10 +153,11 @@ fn login_revokes_the_existing_session_registers_a_device_and_enables_capture() {
 
     std::thread::scope(|scope| {
         let handle = scope.spawn(|| scenario.daemon.run_forever());
+        let _stop = StopOnDrop(|| scenario.daemon.request_stop());
 
         let device_id = scenario
             .daemon
-            .login("me@example.org", "secret", Some("   "))
+            .login("me@example.org", "secret", Some("   "), None)
             .expect("login succeeds");
         assert_eq!(device_id, "mock-device");
 
@@ -195,9 +211,9 @@ fn a_successful_login_uploads_the_pending_batch_with_the_old_session() {
     assert!(scenario.state().upload.pending_batch_events.is_empty());
 }
 
-// CORE-008: events still waiting for the hash server are discarded, not flushed.
+// CORE-008: every event still queued goes out in the flush before the new session starts.
 #[test]
-fn a_login_discards_events_not_yet_hashed() {
+fn a_login_flushes_every_queued_event() {
     let mut scenario = Scenario::authenticated();
     scenario.at_t(T0);
     scenario.queue_upload(dev("before the login"));
@@ -206,8 +222,8 @@ fn a_login_discards_events_not_yet_hashed() {
         .expect("login succeeds");
 
     let api = scenario.api.state();
-    assert!(api.hash_uploads.is_empty());
-    assert!(api.batch_uploads.is_empty());
+    assert_eq!(api.batch_uploads.len(), 1);
+    assert_eq!(api.batch_uploads[0].batch.total_count, 1);
     drop(api);
     assert!(queued_events(&scenario).is_empty());
 }
@@ -236,19 +252,16 @@ fn the_new_session_uploads_at_once_after_a_failed_flush() {
         .api
         .program_batch(Err(CoreError::CommandFailed("api unreachable".into())));
     scenario.with_state_mut(|s| {
-        s.upload.hash_backoff.current_backoff_ms = 20 * 60 * 1_000;
         s.upload.batch_backoff.current_backoff_ms = 20 * 60 * 1_000;
     });
     scenario
         .login("me@example.org", "secret", None)
         .expect("login succeeds");
-    let hashed_before = scenario.api.state().hash_uploads.len();
     let uploaded_before = scenario.api.state().batch_uploads.len();
 
     scenario.at_t(T0 + 60_000).tick();
 
     let api = scenario.api.state();
-    assert!(api.hash_uploads.len() > hashed_before);
     assert!(api.batch_uploads.len() > uploaded_before);
 }
 
@@ -262,11 +275,9 @@ fn dirty_state(scenario: &mut Scenario) {
         s.lifecycle.restart_times.push_back(T0);
         s.lifecycle.last_restart_alert_at_ms = Some(T0);
         s.screenshot.last_capture_at_ms = Some(T0);
-        s.upload.next_hash_seq = 7;
         s.upload.last_batch_at_ms = Some(T0);
         s.upload.force_flush = true;
         s.upload.bypass_lock = true;
-        s.upload.hash_backoff.current_backoff_ms = 60_000;
         s.upload.batch_backoff.current_backoff_ms = 60_000;
         s.capture_availability.recent_failures_ms.push(T0);
         s.heartbeat.last_heartbeat_ms = T0;
@@ -284,11 +295,9 @@ fn assert_old_state_is_gone(state: &DaemonState) {
     assert!(state.lifecycle.restart_times.is_empty());
     assert_eq!(state.lifecycle.last_restart_alert_at_ms, None);
     assert_eq!(state.screenshot.last_capture_at_ms, None);
-    assert_eq!(state.upload.next_hash_seq, 0);
     assert_eq!(state.upload.last_batch_at_ms, None);
     assert!(!state.upload.force_flush);
     assert!(!state.upload.bypass_lock);
-    assert_eq!(state.upload.hash_backoff.current_backoff_ms, 0);
     assert_eq!(state.upload.batch_backoff.current_backoff_ms, 0);
     assert!(state.capture_availability.recent_failures_ms.is_empty());
     assert_eq!(state.heartbeat.last_heartbeat_ms, 0);
@@ -303,7 +312,8 @@ fn a_login_starts_from_a_fresh_state() {
     let mut scenario = Scenario::authenticated();
     scenario
         .api
-        .program_hash(Err(CoreError::CommandFailed("hash server down".into())));
+        .program_batch(Err(CoreError::CommandFailed("server down".into())));
+    scenario.with_state_mut(|s| s.upload.last_batch_at_ms = None);
     scenario.at_t(T0).tick();
     assert!(!scenario.daemon.status().recent_errors.is_empty());
     dirty_state(&mut scenario);
@@ -318,6 +328,32 @@ fn a_login_starts_from_a_fresh_state() {
     assert!(state.screenshot.enabled);
 }
 
+// CLIENT-016, CORE-010: the status computed from the state file alone, as a GUI
+// reads it with the daemon stopped, names the account until sign-out.
+#[test]
+fn status_from_the_state_file_names_the_account_until_sign_out() {
+    let mut scenario = Scenario::authenticated();
+    let email_on_disk = |scenario: &Scenario| {
+        let config = Config::new(
+            "https://api.example.org",
+            "device",
+            "platform",
+            scenario.state_dir_path().to_path_buf(),
+            Duration::from_secs(300),
+            Duration::from_secs(60),
+        );
+        status::build(&persisted(scenario), &config, false).account_email
+    };
+
+    scenario
+        .login("new@example.org", "secret", None)
+        .expect("login succeeds");
+    assert_eq!(email_on_disk(&scenario).as_deref(), Some("new@example.org"));
+
+    scenario.logout().expect("logout succeeds");
+    assert_eq!(email_on_disk(&scenario), None);
+}
+
 // CORE-008: a failed login keeps the existing session.
 #[test]
 fn a_failed_login_keeps_the_existing_session() {
@@ -328,8 +364,9 @@ fn a_failed_login_keeps_the_existing_session() {
 
     std::thread::scope(|scope| {
         let handle = scope.spawn(|| scenario.daemon.run_forever());
+        let _stop = StopOnDrop(|| scenario.daemon.request_stop());
 
-        let result = scenario.daemon.login("me@example.org", "wrong", None);
+        let result = scenario.daemon.login("me@example.org", "wrong", None, None);
         assert!(result.is_err());
 
         scenario.daemon.request_stop();
@@ -340,6 +377,81 @@ fn a_failed_login_keeps_the_existing_session() {
     let state = persisted(&scenario);
     assert!(state.auth.device_credentials.is_some());
     assert!(scenario.daemon.status().is_authenticated);
+}
+
+// CORE-008, CORE-030, CORE-032: a failed sign-in replies with the server's
+// code and sentence, and with the generic one for a reply without a code,
+// such as a proxy's 403 or 401 page, so the password is not blamed.
+#[test]
+fn a_failed_sign_in_replies_with_a_code_and_a_sentence() {
+    let cases = [
+        (
+            CoreError::HttpStatus {
+                status: 401,
+                code: Some("invalid_credentials".into()),
+                message: "Wrong email or password.".into(),
+                details: None,
+            },
+            ("invalid_credentials", "Wrong email or password."),
+        ),
+        (
+            CoreError::http_status(403, "<html>Access denied</html>"),
+            (
+                "server_error",
+                "The server could not complete this request. Try again later.",
+            ),
+        ),
+        (
+            CoreError::http_status(401, r#"{"error":"Unauthorized"}"#),
+            (
+                "server_error",
+                "The server could not complete this request. Try again later.",
+            ),
+        ),
+        (
+            CoreError::http_status(403, r#"{"error":"Forbidden"}"#),
+            (
+                "server_error",
+                "The server could not complete this request. Try again later.",
+            ),
+        ),
+        (
+            CoreError::http_status(502, "<html>Bad gateway</html>"),
+            ("server_error", "The server had a problem. Try again later."),
+        ),
+        (
+            CoreError::HttpStatus {
+                status: 429,
+                code: Some("too_many_requests".into()),
+                message: "Too many requests. Wait a moment and try again.".into(),
+                details: None,
+            },
+            (
+                "too_many_requests",
+                "Too many requests. Wait a moment and try again.",
+            ),
+        ),
+    ];
+    for (err, (code, message)) in cases {
+        let scenario = Scenario::new();
+        scenario.api.program_register_device(Err(err));
+        let reply = scenario.daemon.handle_once(Request::Login {
+            email: "me@example.org".into(),
+            password: Redacted("wrong".into()),
+            device_name: None,
+            server: None,
+            app_transaction_id: None,
+        });
+        match reply {
+            Reply::Error(error) => {
+                assert_eq!(
+                    (error.code.as_str(), error.message.as_str()),
+                    (code, message)
+                );
+            }
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
 }
 
 // CORE-008: a failed login keeps queued events and keeps queueing new ones.
@@ -374,6 +486,229 @@ fn a_failed_login_keeps_capture_and_the_account() {
     assert!(state.screenshot.enabled);
     assert_eq!(state.auth.account_email, account_email);
     assert!(scenario.daemon.status().is_authenticated);
+}
+
+// ── CORE-028: choosing a server ──────────────────────────────────────────────
+
+fn chosen_server() -> ChosenServer {
+    ChosenServer {
+        api_base_url: "https://virtue.example.org/api".into(),
+        web_app_url: Some("https://virtue.example.org".into()),
+    }
+}
+
+// CORE-028, CORE-010: a session on a chosen server sends everything there and its status names it.
+#[test]
+fn a_session_on_a_chosen_server_sends_everything_there() {
+    let mut scenario = Scenario::new();
+    scenario.api.program_resolve_server(Ok(chosen_server()));
+    scenario
+        .login_to_server("me@example.org", "secret", "virtue.example.org")
+        .expect("login succeeds");
+
+    let status = scenario.status();
+    assert_eq!(status.api_base_url, "https://virtue.example.org/api");
+    assert_eq!(
+        status.web_app_url.as_deref(),
+        Some("https://virtue.example.org")
+    );
+
+    scenario.queue_upload(dev("on my server"));
+    scenario.at_t(T0).flush_batch_now().tick();
+
+    let api = scenario.api.state();
+    assert_eq!(api.resolve_server_calls, vec!["virtue.example.org"]);
+    assert!(
+        api.api_base_urls
+            .iter()
+            .any(|(call, _)| *call == "upload_batch"),
+        "a batch went out: {:?}",
+        api.api_base_urls
+    );
+    for (call, url) in &api.api_base_urls {
+        assert_eq!(
+            url.as_deref(),
+            Some("https://virtue.example.org/api"),
+            "{call} went to the chosen server"
+        );
+    }
+}
+
+// CORE-028: the chosen server outlasts a daemon restart.
+#[test]
+fn a_chosen_server_survives_a_restart() {
+    let mut scenario = Scenario::new();
+    scenario.api.program_resolve_server(Ok(chosen_server()));
+    scenario
+        .login_to_server("me@example.org", "secret", "virtue.example.org")
+        .expect("login succeeds");
+
+    let mut next = restart_with(&scenario, T0, |_, _| {});
+    assert_eq!(next.status().api_base_url, "https://virtue.example.org/api");
+    next.at_t(T0).tick();
+    let api = next.api.state();
+    assert!(
+        !api.api_base_urls.is_empty(),
+        "the restarted daemon talked to the API"
+    );
+    assert!(
+        api.api_base_urls
+            .iter()
+            .all(|(_, url)| url.as_deref() == Some("https://virtue.example.org/api")),
+        "{:?}",
+        api.api_base_urls
+    );
+}
+
+// CORE-009, CORE-028: logout revokes on the chosen server, then the device is back on the default.
+#[test]
+fn logout_returns_the_device_to_the_default_server() {
+    let mut scenario = Scenario::new();
+    let default_url = scenario.status().api_base_url;
+    scenario.api.program_resolve_server(Ok(chosen_server()));
+    scenario
+        .login_to_server("me@example.org", "secret", "virtue.example.org")
+        .expect("login succeeds");
+
+    scenario.logout().expect("logout succeeds");
+
+    assert_eq!(
+        scenario.api.state().api_base_urls.last(),
+        Some(&("logout", Some("https://virtue.example.org/api".to_string())))
+    );
+    let status = scenario.status();
+    assert_eq!(status.api_base_url, default_url);
+    assert_eq!(status.web_app_url, None);
+}
+
+// CORE-008, CORE-028: a login to a server that does not resolve keeps the current session.
+#[test]
+fn a_login_to_a_server_that_does_not_resolve_keeps_the_current_session() {
+    let mut scenario = Scenario::authenticated();
+    scenario
+        .api
+        .program_resolve_server(Err(CoreError::with_message(
+            virtue_core::ErrorCode::ServerNotFound,
+            "No Virtue server found at https://nowhere.example.org.",
+        )));
+
+    let err = scenario
+        .login_to_server("me@example.org", "secret", "nowhere.example.org")
+        .unwrap_err();
+
+    assert_eq!(
+        err.to_string(),
+        "No Virtue server found at https://nowhere.example.org."
+    );
+    let api = scenario.api.state();
+    assert!(api.register_device_calls.is_empty());
+    assert!(api.logout_calls.is_empty());
+    drop(api);
+    assert!(scenario.status().is_authenticated);
+    assert_eq!(scenario.status().web_app_url, None);
+}
+
+// CORE-008, CORE-009, CORE-010: the server is remembered as typed, less the
+// surrounding whitespace, through logout and a restart, until a login to the
+// default server.
+#[test]
+fn the_typed_server_is_remembered_until_a_login_to_the_default_one() {
+    let mut scenario = Scenario::new();
+    assert_eq!(scenario.status().remembered_server, None);
+    scenario.api.program_resolve_server(Ok(chosen_server()));
+    scenario
+        .login_to_server("me@example.org", "secret", "  virtue.example.org/ \n")
+        .expect("login succeeds");
+    let typed = Some("virtue.example.org/");
+    assert_eq!(scenario.status().remembered_server.as_deref(), typed);
+
+    scenario.logout().expect("logout succeeds");
+    assert_eq!(scenario.status().remembered_server.as_deref(), typed);
+    let mut next = restart_with(&scenario, T0, |_, _| {});
+    assert_eq!(next.status().remembered_server.as_deref(), typed);
+
+    next.login("me@example.org", "secret", None)
+        .expect("login succeeds");
+    assert_eq!(next.status().remembered_server, None);
+    next.logout().expect("logout succeeds");
+    assert_eq!(next.status().remembered_server, None);
+}
+
+// CORE-008: a blank server is the build's default one, so it is neither
+// resolved nor remembered.
+#[test]
+fn a_blank_server_signs_in_to_the_default_one() {
+    let mut scenario = Scenario::new();
+    let reply = scenario.daemon.handle_once(Request::Login {
+        email: "me@example.org".to_string(),
+        password: Redacted("secret".to_string()),
+        device_name: None,
+        server: Some("  ".to_string()),
+        app_transaction_id: None,
+    });
+
+    assert!(matches!(reply, Reply::LoggedIn { .. }), "{reply:?}");
+    assert!(scenario.api.state().resolve_server_calls.is_empty());
+    let status = scenario.status();
+    assert_eq!(status.remembered_server, None);
+    assert_eq!(status.web_app_url, None);
+}
+
+// CORE-008: a failed login leaves the remembered server unchanged.
+#[test]
+fn a_failed_login_keeps_the_remembered_server() {
+    let mut scenario = Scenario::new();
+    scenario.api.program_resolve_server(Ok(chosen_server()));
+    scenario
+        .login_to_server("me@example.org", "secret", "virtue.example.org")
+        .expect("login succeeds");
+    scenario.logout().expect("logout succeeds");
+
+    scenario
+        .api
+        .program_resolve_server(Err(CoreError::with_message(
+            virtue_core::ErrorCode::ServerNotFound,
+            "No Virtue server found at https://nowhere.example.org.",
+        )));
+    assert!(
+        scenario
+            .login_to_server("me@example.org", "secret", "nowhere.example.org")
+            .is_err()
+    );
+    scenario
+        .api
+        .program_register_device(Err(CoreError::CommandFailed("wrong password".into())));
+    assert!(scenario.login("me@example.org", "wrong", None).is_err());
+
+    assert_eq!(
+        scenario.status().remembered_server.as_deref(),
+        Some("virtue.example.org")
+    );
+}
+
+// CORE-009: the logout of a device the server rejects keeps the remembered server too.
+#[test]
+fn a_rejected_device_keeps_the_remembered_server() {
+    let mut scenario = Scenario::new();
+    scenario.api.program_resolve_server(Ok(chosen_server()));
+    scenario
+        .login_to_server("me@example.org", "secret", "virtue.example.org")
+        .expect("login succeeds");
+    scenario.api.program_batch(Err(CoreError::HttpStatus {
+        status: 401,
+        code: Some("invalid_session".to_string()),
+        message: "Gone.".to_string(),
+        details: None,
+    }));
+    scenario.queue_upload(dev("rejected"));
+    scenario.at_t(T0).flush_batch_now().tick();
+
+    let status = scenario.status();
+    assert!(!status.is_authenticated);
+    assert_eq!(
+        status.remembered_server.as_deref(),
+        Some("virtue.example.org")
+    );
 }
 
 // CORE-009: logout revokes the session best-effort, clears the credentials and disables capture.
@@ -416,7 +751,8 @@ fn logout_resets_the_whole_state() {
     let mut scenario = Scenario::authenticated();
     scenario
         .api
-        .program_hash(Err(CoreError::CommandFailed("hash server down".into())));
+        .program_batch(Err(CoreError::CommandFailed("server down".into())));
+    scenario.with_state_mut(|s| s.upload.last_batch_at_ms = None);
     scenario.at_t(T0).tick();
     assert!(!scenario.daemon.status().recent_errors.is_empty());
     dirty_state(&mut scenario);
@@ -428,14 +764,17 @@ fn logout_resets_the_whole_state() {
     assert_eq!(state.auth.account_email, None);
 }
 
-// CORE-009: a device the server no longer knows is logged out locally, and the reason stays visible.
+// CORE-009, CORE-005: a device the server no longer knows is logged out locally, and the reason
+// stays visible.
 #[test]
 fn a_device_the_server_rejects_is_logged_out() {
-    for status in [401, 404] {
+    for (status, code) in [(401, "invalid_session"), (404, "device_not_found")] {
         let mut scenario = Scenario::authenticated();
         scenario.api.program_batch(Err(CoreError::HttpStatus {
             status,
-            message: "gone".into(),
+            code: Some(code.to_string()),
+            message: "Gone.".to_string(),
+            details: None,
         }));
         scenario.at_t(T0).tick();
 
@@ -452,6 +791,35 @@ fn a_device_the_server_rejects_is_logged_out() {
                 .recent_errors
                 .iter()
                 .any(|e| e.message.contains("logging out"))
+        );
+    }
+}
+
+// CORE-005: a 401 or 404 logs the device out only for its own code.
+#[test]
+fn only_the_session_codes_log_a_device_out() {
+    let coded = |status: u16, code: &str| CoreError::HttpStatus {
+        status,
+        code: Some(code.to_string()),
+        message: "Sentence.".to_string(),
+        details: None,
+    };
+    for (err, logged_out) in [
+        (coded(401, "invalid_session"), true),
+        (coded(404, "device_not_found"), true),
+        (coded(401, "some_other_code"), false),
+        (coded(404, "not_found"), false),
+        (coded(401, "invalid_credentials"), false),
+        (CoreError::http_status(401, "no code"), false),
+        (CoreError::http_status(404, "no code"), false),
+    ] {
+        let mut scenario = Scenario::authenticated();
+        scenario.api.program_batch(Err(err));
+        scenario.at_t(T0).tick();
+        assert_eq!(
+            scenario.state().auth.device_credentials.is_none(),
+            logged_out,
+            "logged out: {logged_out}"
         );
     }
 }
@@ -516,17 +884,116 @@ fn note_user_start_without_a_stop_sends_nothing_and_keeps_the_schedule() {
     assert_eq!(missed_alerts(&scenario), 1);
 }
 
-// CORE-022: a restart after a user stop sends user_start.
+// CORE-033, CORE-022: a restart leaves a user stop in place and sends no user_start.
 #[test]
-fn restarting_after_a_user_stop_sends_user_start() {
+fn restarting_after_a_user_stop_stays_stopped() {
     let mut first = held_scenario();
     first.at_t(T0 + 1_000).note_user_stop("test").tick();
 
-    let second =
+    let mut second =
         Scenario::authenticated_with_state_dir_at(first.state_dir_path().to_path_buf(), T0 + 5_000);
+    hold_batches(&mut second);
+    second.tick();
 
-    assert!(!second.state().lifecycle.monitoring_stopped);
-    assert_eq!(queued_count(&second, "user_start"), 1);
+    assert!(second.state().lifecycle.monitoring_stopped);
+    assert!(second.status().monitoring_stopped);
+    assert_eq!(second.status().monitoring_stopped_at_ms, Some(T0 + 1_000));
+    assert_eq!(queued_count(&second, "user_start"), 0);
+}
+
+// CORE-011, CORE-022: a stop or start whose caller timed out is never applied
+// later, so monitoring stays as the failed call left it.
+#[test]
+fn a_stop_or_start_that_timed_out_is_not_applied_later() {
+    let mut scenario = held_scenario();
+    scenario
+        .daemon
+        .set_request_timeout_for_test(Duration::from_millis(50));
+
+    // No loop runs, so the stop times out while still queued.
+    assert!(scenario.daemon.note_user_stop("test").is_err());
+    scenario.daemon.tick_once();
+    assert!(
+        !scenario.status().monitoring_stopped,
+        "the stop was skipped"
+    );
+    assert!(!persisted(&scenario).lifecycle.monitoring_stopped);
+    assert_eq!(queued_count(&scenario, "user_stop"), 0);
+
+    let mut scenario = held_scenario();
+    scenario.at_t(T0 + 1_000).note_user_stop("test").tick();
+    hold_batches(&mut scenario);
+    scenario.tick();
+    scenario
+        .daemon
+        .set_request_timeout_for_test(Duration::from_millis(50));
+    assert!(scenario.daemon.note_user_start().is_err());
+    scenario.daemon.tick_once();
+    assert!(
+        scenario.status().monitoring_stopped,
+        "the start was skipped"
+    );
+    assert_eq!(queued_count(&scenario, "user_start"), 0);
+}
+
+// CORE-011, CORE-022: a stop or start that could not be saved fails and does
+// not take effect.
+#[cfg(unix)]
+#[test]
+fn a_stop_or_start_that_cannot_be_saved_fails_and_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scenario = held_scenario();
+    let dir = scenario.state_dir_path().to_path_buf();
+    let set_mode =
+        |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    set_mode(0o555);
+    let _restore = StopOnDrop(|| set_mode(0o755));
+    if std::fs::write(dir.join("probe"), b"").is_ok() {
+        eprintln!("skipped: a read-only folder is still writable here (running as root?)");
+        return;
+    }
+
+    std::thread::scope(|scope| {
+        let handle = scope.spawn(|| scenario.daemon.run_forever());
+        let daemon = &scenario.daemon;
+        let _stop = StopOnDrop(|| daemon.request_stop());
+
+        let err = daemon
+            .note_user_stop("test")
+            .expect_err("the stop was not saved");
+        assert_eq!(err.code(), "failed");
+        let details = err.details().unwrap_or_default();
+        assert!(details.contains("could not be saved"), "{details}");
+        assert!(
+            !daemon.status().monitoring_stopped,
+            "the stop is not in effect"
+        );
+
+        daemon.request_stop();
+        handle.join().expect("loop must stop cleanly");
+    });
+    set_mode(0o755);
+    assert!(!persisted(&scenario).lifecycle.monitoring_stopped);
+
+    // The same for a start: stop for real, then fail to resume.
+    let mut scenario = held_scenario();
+    scenario.at_t(T0 + 1_000).note_user_stop("test").tick();
+    let dir = scenario.state_dir_path().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    std::thread::scope(|scope| {
+        let handle = scope.spawn(|| scenario.daemon.run_forever());
+        let daemon = &scenario.daemon;
+        let _stop = StopOnDrop(|| daemon.request_stop());
+
+        assert!(daemon.note_user_start().is_err());
+        assert!(daemon.status().monitoring_stopped, "still stopped");
+
+        daemon.request_stop();
+        handle.join().expect("loop must stop cleanly");
+    });
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(persisted(&scenario).lifecycle.monitoring_stopped);
 }
 
 // CORE-022: queue_note_user_start does not wait for a loop and is applied before anything queued after it.
@@ -539,7 +1006,7 @@ fn queue_note_user_start_is_applied_before_requests_queued_after_it() {
     assert!(scenario.state().lifecycle.monitoring_stopped);
 
     let started = Instant::now();
-    scenario.daemon.queue_note_user_start();
+    scenario.daemon.queue_note_user_start("test");
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "the queued form must not wait for a loop"

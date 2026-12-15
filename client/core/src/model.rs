@@ -120,17 +120,17 @@ pub enum UploadKind {
         window_ms: i64,
     },
     /// The check domain resolved normally: the owner's DNS filter is not in
-    /// use on this device. Risk 90%, so partners are emailed at once. See CORE-028.
+    /// use on this device. Risk 90%, so partners are emailed at once. See CORE-029.
     DnsFilterInactive {
         domain: String,
     },
     /// The check domain is blocked again after a `DnsFilterInactive`.
-    /// Risk 0%. See CORE-028.
+    /// Risk 0%. See CORE-029.
     DnsFilterActive {
         domain: String,
     },
     /// The settings stopped naming a check domain; `domain` is the one that
-    /// was checked. Risk 90%. See CORE-028.
+    /// was checked. Risk 90%. See CORE-029.
     DnsFilterCheckRemoved {
         domain: String,
     },
@@ -301,6 +301,27 @@ pub struct BatchAccessKey {
 pub struct DeviceCredentials {
     pub device_id: String,
     pub refresh_token: String,
+    /// The server the user chose at login (CORE-028). `None` is the build's
+    /// default, which is also what every session from before this field reads as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ChosenServer>,
+}
+
+impl DeviceCredentials {
+    /// The API base URL this session's requests go to, or `None` for the
+    /// build's default.
+    pub fn api_base_url(&self) -> Option<&str> {
+        self.server.as_ref().map(|s| s.api_base_url.as_str())
+    }
+}
+
+/// A server other than the build's default, as resolved at login (CORE-028).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChosenServer {
+    pub api_base_url: String,
+    /// The web app the server's emails link to (API-007), when it said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_app_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -312,16 +333,43 @@ pub struct DeviceSettings {
     /// have a public key) followed by all accepted partners.
     #[serde(default)]
     pub wrapping_keys: Vec<BatchRecipient>,
-    #[serde(default)]
-    pub hash_base_url: Option<String>,
     /// Keys of the feature flags enabled for the device's owner (API-061). A key
     /// not listed is off, as is every flag before settings are first fetched.
     #[serde(default)]
     pub feature_flags: Vec<String>,
-    /// The domain the owner blocks in their DNS filter, checked by CORE-028.
+    /// The announcement the server chose for this device (API-068), shown by
+    /// every client through `ServiceStatus.announcement` (CLIENT-033).
+    #[serde(default)]
+    pub announcement: Option<DeviceAnnouncement>,
+    /// The domain the owner blocks in their DNS filter, checked by CORE-029.
     /// `None` turns the check off.
     #[serde(default)]
     pub dns_filter_domain: Option<String>,
+}
+
+/// A message for the person using this device, such as a request to update by
+/// hand (API-068). The core only passes it through for the client to show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceAnnouncement {
+    pub message: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub level: AnnouncementLevel,
+}
+
+/// How prominently a client shows an announcement (CLIENT-033). A level a newer
+/// server sends that this build doesn't know reads as `Info`, so it can never
+/// make the device settings unreadable.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnnouncementLevel {
+    Warning,
+    Urgent,
+    // Last, because serde only allows `other` on the last variant.
+    #[default]
+    #[serde(other)]
+    Info,
 }
 
 impl DeviceSettings {
@@ -334,6 +382,9 @@ impl DeviceSettings {
 pub struct BatchRecipient {
     pub user_id: String,
     pub pub_key_base64: String,
+    /// The recipient's X-Wing public key, when they have one (BATCH-005).
+    #[serde(default)]
+    pub xwing_pub_key_base64: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -356,6 +407,10 @@ pub struct AuthState {
     /// existed, and cleared on logout.
     #[serde(default)]
     pub account_email: Option<String>,
+    /// The server of the last successful login as the user typed it, `None`
+    /// for the default. Logout keeps it (CORE-008, CORE-009).
+    #[serde(default)]
+    pub remembered_server: Option<String>,
 }
 
 /// One entry in the daemon's recent-errors ring (CORE-018). `context` is a
@@ -369,6 +424,20 @@ pub struct StatusError {
     pub message: String,
 }
 
+/// The core's part of the CLIENT-006 headline (CORE-010): the first of these
+/// that matches. Each app maps it to its own words and puts its own setup and
+/// "Monitoring stopped" rows around it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusHeadline {
+    #[default]
+    SignedOut,
+    Paused,
+    NeedsAttention,
+    Active,
+    Waiting,
+}
+
 /// Everything a platform's status page shows, assembled by
 /// `module::status::build`. See CORE-010; every field but `is_running` is
 /// derivable from persisted state plus compile-time config, so a client whose
@@ -380,6 +449,12 @@ pub struct StatusError {
 pub struct ServiceStatus {
     pub is_authenticated: bool,
     pub is_running: bool,
+    /// Whether the user stopped monitoring and hasn't resumed it (CORE-033).
+    #[serde(default)]
+    pub monitoring_stopped: bool,
+    /// When that stop began. `None` while not stopped (CORE-010).
+    #[serde(default)]
+    pub monitoring_stopped_at_ms: Option<i64>,
     #[serde(default)]
     pub account_email: Option<String>,
     pub device_id: Option<String>,
@@ -390,8 +465,6 @@ pub struct ServiceStatus {
     #[serde(default)]
     pub partner_count: Option<usize>,
     #[serde(default)]
-    pub pending_hash_count: usize,
-    #[serde(default)]
     pub pending_batch_count: usize,
     pub pending_request_count: usize,
     pub last_loop_at_ms: Option<i64>,
@@ -401,18 +474,35 @@ pub struct ServiceStatus {
     pub last_screenshot_at_ms: Option<i64>,
     #[serde(default)]
     pub last_skip_reason: Option<StatusSkipReason>,
+    /// Capture failures reached the CORE-006 threshold and no capture has
+    /// succeeded since.
+    #[serde(default)]
+    pub capture_failing: bool,
     #[serde(default)]
     pub last_batch_at_ms: Option<i64>,
+    /// Required, unlike the fields around it: the app and core ship together,
+    /// and a daemon too old to send it is answered with `unknown_reply`.
+    pub headline: StatusHeadline,
     #[serde(default)]
     pub recent_errors: Vec<StatusError>,
     #[serde(default)]
     pub api_base_url: String,
+    /// The chosen server's web app, absent for the build's default (CORE-010).
     #[serde(default)]
-    pub hash_base_url: Option<String>,
+    pub web_app_url: Option<String>,
+    /// The server to offer at the next sign-in (CORE-010).
+    #[serde(default)]
+    pub remembered_server: Option<String>,
     #[serde(default)]
     pub capture_interval_seconds: u64,
     #[serde(default)]
     pub batch_window_seconds: u64,
+    #[serde(default)]
+    pub announcement: Option<DeviceAnnouncement>,
+    /// The `request::PROTOCOL_VERSION` of the core that answered (CORE-030).
+    /// 0 from a daemon older than CORE-030, which sends none.
+    #[serde(default)]
+    pub protocol_version: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -425,6 +515,20 @@ pub struct LoopOutcome {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    // CORE-028: credentials saved before a server could be chosen use the default.
+    #[test]
+    fn credentials_without_a_server_use_the_default() {
+        let creds: DeviceCredentials =
+            serde_json::from_value(json!({ "device_id": "d", "refresh_token": "r" })).unwrap();
+        assert_eq!(creds.server, None);
+        assert_eq!(creds.api_base_url(), None);
+        assert_eq!(
+            serde_json::to_value(&creds).unwrap(),
+            json!({ "device_id": "d", "refresh_token": "r" }),
+            "the default server adds nothing to the state file"
+        );
+    }
 
     // BATCH-003: event type and data encoding.
     #[test]
@@ -474,7 +578,7 @@ mod tests {
         );
     }
 
-    // BATCH-003, CORE-028: the DNS filter events carry the domain they are about.
+    // BATCH-003, CORE-029: the DNS filter events carry the domain they are about.
     #[test]
     fn dns_filter_events_serialize_to_tagged_shape() {
         let cases = [

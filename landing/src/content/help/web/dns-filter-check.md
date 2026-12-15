@@ -1,8 +1,9 @@
 ---
-sidebar_position: 7
+title: 'DNS filter check'
+description: 'If you use a DNS filter such as NextDNS, Virtue can check that it stays on.'
+topic: protection
+order: 4
 ---
-
-# DNS filter check
 
 If you use a DNS filter such as NextDNS, Virtue can check that it stays on. You
 add a domain to your filter's block list and enter the same domain in Virtue.
@@ -59,7 +60,9 @@ profile.
 
 ## Block a check domain
 
-Pick a domain you never need, such as `example.net`. In NextDNS, open the
+Pick a domain you never need that has a working website, such as
+`example.net`. Virtue checks for the website when you save the domain, because
+your devices need it to tell that the filter is off. In NextDNS, open the
 **Denylist** tab, type the domain into **Add a domain…** and press Enter. Make
 sure the switch next to it is on.
 
@@ -79,13 +82,21 @@ plan around.
 
 ## What your partners see
 
-- **DNS Filter Off** appears in your logs when a device can look up the domain
-  normally. Your partners get an email right away.
+- **DNS Filter Off** appears in your logs when a device reaches the domain's
+  real website.
 - **DNS Filter On** appears when the domain is blocked again. No email is sent.
 - Your partners get an email right away when you turn the check off, change the
   domain, or turn the check off for one device.
 
-A device that is offline reports nothing. It checks again 10 minutes later.
+A filter that shows a block page instead, such as OpenDNS, counts as on. A
+filter that sends the domain to an address that refuses connections counts as on
+after three checks in a row, about 20 minutes.
+
+A device that is offline or waiting on a Wi-Fi login page, as in hotels and
+airports, reports nothing. It checks again 10 minutes later.
+
+A device's hosts file can also block the domain. Virtue cannot tell that apart
+from your filter.
 
 See [Log types](/help/web/log-types) for every log entry.
 
@@ -102,5 +113,5 @@ check domain on the **Denylist** tab.
 
 ![the NextDNS Denylist with example.net switched off](./nextdns-denylist-disabled.png)
 
-Within an hour, your device logs **DNS Filter Off** and your partners get an
-email. Turn the switch back on when you are done.
+Within an hour, your device logs **DNS Filter Off** and your partners see it in
+your logs. Turn the switch back on when you are done.

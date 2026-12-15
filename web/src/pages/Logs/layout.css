@@ -62,7 +62,7 @@
     margin-bottom: 1rem;
   }
 
-  /* Edit Search and the view switcher share one row; the button takes the
+  /* Edit search and the view switcher share one row; the button takes the
      space the switcher leaves. */
   .logs-header-actions {
     flex-wrap: nowrap;
@@ -359,7 +359,8 @@
   content: '';
 }
 
-.logs-stats-failures-details summary:hover dt {
+.logs-stats-failures-details summary:hover dt,
+.logs-stats-failures-details summary:hover .logs-stats-toggle {
   color: var(--text);
 }
 
@@ -385,11 +386,11 @@
   height: 0.4rem;
   border-right: 2px solid currentColor;
   border-bottom: 2px solid currentColor;
-  transform: rotate(45deg) translateY(-1px);
+  transform: rotate(-45deg);
 }
 
 .logs-stats-failures-details[open] .logs-stats-toggle::before {
-  transform: rotate(225deg) translate(-1px, -1px);
+  transform: rotate(45deg) translateY(-1px);
 }
 
 .logs-stats-failures-details[open] summary {

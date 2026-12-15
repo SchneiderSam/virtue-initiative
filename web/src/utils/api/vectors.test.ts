@@ -1,5 +1,4 @@
-// Golden vectors shared with the Rust client (client/core/tests/vectors.rs) and the hash
-// server (hash-server/tests/vectors.rs). The JSON lives in batch-format/vectors/; every
+// Golden vectors shared with the Rust client (client/core/tests/vectors.rs). The JSON lives in batch-format/vectors/; every
 // case is checked here against the production functions in crypto.ts and
 // batch-materializer.ts. See BATCH-008 in batch-format/SPEC.md.
 //
@@ -7,21 +6,24 @@
 // client/core/tests/vectors.rs. The TypeScript-made cases (`producer` is `ts` or
 // `ts-seed`) are regenerated with:
 //   REGENERATE_TS_VECTORS=1 bun run test -- src/utils/api/vectors.test.ts
+// That rewrites every TypeScript-made case. Add `-t hpke-xwing.json` to rewrite only the
+// X-Wing ones. The draft's vectors (xwing-draft11.json) fix the encapsulation randomness,
+// which the production functions don't take, so they are checked against the HPKE library.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decode } from '@msgpack/msgpack';
+import { XWing } from '@hpke/hybridkem-x-wing';
 import {
   decompressGzip,
   decryptBatch,
   decryptForOwnKey,
   derivePasswordMaterial,
   encryptForPublicKey,
+  generateUserKeyPair,
   importUserPrivateKey,
   privateKeyMatchesPublicKey,
   unwrapBatchKey,
-  verifyBatch,
 } from './crypto';
 import { decryptAndFlattenBatch } from './batch-materializer';
 import { buildBatch, type SeedEvent } from '../../../../scripts/seed/batch';
@@ -29,7 +31,6 @@ import type { Batch, HashParams } from './api';
 
 // vitest runs with web/ as the working directory.
 const VECTORS_DIR = resolve(process.cwd(), '../batch-format/vectors');
-const ZERO_STATE = '0'.repeat(64);
 
 type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -93,7 +94,7 @@ async function openAs(
   return unwrapBatchKey(await importPrivateKey(privateKeyHex), envelopeBytes);
 }
 
-async function consumeBatch(caseData: Json, endHash = caseData.end_hash_hex) {
+async function consumeBatch(caseData: Json) {
   const blob = hexToBytes(caseData.blob_hex);
   const fetchSpy = vi
     .spyOn(globalThis, 'fetch')
@@ -104,14 +105,11 @@ async function consumeBatch(caseData: Json, endHash = caseData.end_hash_hex) {
       device_id: 'device-1',
       url: 'https://example.invalid/blob',
       encrypted_key: caseData.access_key_base64,
-      end_hash: endHash,
       end_time: 1,
       created_at: 2,
     } as unknown as Batch;
-    return await decryptAndFlattenBatch(
-      batch,
-      (encryptedKey) => openAs(caseData.recipient_private_key_hex, base64ToBytes(encryptedKey)),
-      ZERO_STATE,
+    return await decryptAndFlattenBatch(batch, (encryptedKey) =>
+      openAs(caseData.recipient_private_key_hex, base64ToBytes(encryptedKey)),
     );
   } finally {
     fetchSpy.mockRestore();
@@ -122,46 +120,45 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('event content hash (BATCH-006)', () => {
-  // verifyBatch is the only TypeScript entry point for the content hash: one event from a
-  // zero state ends at sha256(zeros || sha256(event)).
-  const { cases } = loadVectors('event-hash.json');
+const XWING_ENC_LENGTH = 1120;
+const xwingKem = new XWing();
 
-  it.each(cases.map((c) => [c.name, c]))('%s', async (_name, c) => {
-    const bytes = hexToBytes(c.encoded_hex);
-    expect(createHash('sha256').update(bytes).digest('hex')).toBe(c.content_hash_hex);
-    expect(await verifyBatch([bytes], ZERO_STATE, c.state_from_zero_hex)).toBe('verified');
-    // A different event must not verify against this state.
-    const other = new Uint8Array([...bytes, 0]);
-    expect(await verifyBatch([other], ZERO_STATE, c.state_from_zero_hex)).toBe('failed');
+// The private key is the 32-byte seed itself (BATCH-005). Don't use deriveKeyPair, which
+// differs between this library and the Rust one.
+function xwingPrivateKey(seedHex: string) {
+  return xwingKem.deserializePrivateKey(hexToBytes(seedHex));
+}
+
+async function xwingPublicKeyHex(seedHex: string) {
+  const { publicKey } = await xwingKem.generateKeyPairDerand(hexToBytes(seedHex));
+  // The library may return the key's whole underlying buffer, so check the length.
+  const bytes = new Uint8Array(await xwingKem.serializePublicKey(publicKey));
+  expect(bytes.length).toBe(1216);
+  return bytesToHex(bytes);
+}
+
+function importXWingKey(seedHex: string) {
+  return importUserPrivateKey(hexToBytes(seedHex), 'xwing');
+}
+
+async function openXWing(seedHex: string, envelope: Uint8Array<ArrayBuffer>) {
+  return decryptForOwnKey(await importXWingKey(seedHex), envelope, 'xwing');
+}
+
+describe('event encoding (BATCH-003, BATCH-004)', () => {
+  const { cases } = loadVectors('event-encoding.json');
+
+  it.each(cases.map((c) => [c.name, c]))('decodes %s to its logical event', (_name, c) => {
+    const decoded = decode(hexToBytes(c.encoded_hex)) as Json;
+    const want = expectedLog(c.event);
+    expect(decoded.ts).toBe(want.ts);
+    expect(decoded.type).toBe(want.type);
+    expect(decoded.risk).toBe(want.risk);
+    expect(decoded.data ?? {}).toEqual(want.data);
   });
 });
 
-describe('rolling hash state (BATCH-006)', () => {
-  const { cases } = loadVectors('rolling-hash.json');
-  // Cases that only list content hashes cannot be fed to verifyBatch, which hashes events.
-  const withEvents = cases.filter((c) => c.events_hex);
-
-  it.each(withEvents.map((c) => [c.name, c]))('%s', async (_name, c) => {
-    const events = c.events_hex.map(hexToBytes);
-    expect(await verifyBatch(events, c.start_state_hex, c.end_state_hex)).toBe('verified');
-    // Every prefix reaches the intermediate state.
-    for (let i = 0; i < events.length; i++) {
-      expect(await verifyBatch(events.slice(0, i + 1), c.start_state_hex, c.states_hex[i])).toBe(
-        'verified',
-      );
-    }
-    // Dropping, reordering or adding an event changes the end state.
-    if (events.length > 0) {
-      expect(await verifyBatch(events.slice(1), c.start_state_hex, c.end_state_hex)).toBe('failed');
-      expect(await verifyBatch([...events, events[0]], c.start_state_hex, c.end_state_hex)).toBe(
-        'failed',
-      );
-    }
-  });
-});
-
-describe('batch blob (BATCH-002, BATCH-004, BATCH-005, BATCH-006)', () => {
+describe('batch blob (BATCH-002, BATCH-004, BATCH-005)', () => {
   const { cases } = loadVectors('batch.json');
 
   it.each(cases.map((c) => [`${c.name} (${c.producer})`, c]))('consumes %s', async (_name, c) => {
@@ -179,11 +176,6 @@ describe('batch blob (BATCH-002, BATCH-004, BATCH-005, BATCH-006)', () => {
       item instanceof Uint8Array ? item : new Uint8Array(item as number[]),
     );
     expect(eventBytes.map(bytesToHex)).toEqual(c.encoded_events_hex);
-    // BATCH-006: hash chain from zero.
-    expect(await verifyBatch(eventBytes, ZERO_STATE, c.end_hash_hex)).toBe('verified');
-    expect(eventBytes.map((e) => createHash('sha256').update(e).digest('hex'))).toEqual(
-      c.content_hashes_hex,
-    );
   });
 
   it.each(cases.filter((c) => c.events.length > 0).map((c) => [c.name, c]))(
@@ -197,25 +189,14 @@ describe('batch blob (BATCH-002, BATCH-004, BATCH-005, BATCH-006)', () => {
         expect(log.type).toBe(want.type);
         expect(log.risk).toBe(want.risk);
         expect(log.data).toEqual(want.data);
-        expect(log.batch_status).toBe('verified');
       });
     },
     30_000,
   );
 
-  it.each(cases.filter((c) => c.events.length > 0).map((c) => [c.name, c]))(
-    'marks %s failed when the end hash differs (BATCH-006)',
-    async (_name, c) => {
-      const logs = await consumeBatch(c, '1'.repeat(64));
-      expect(logs.length).toBe(c.events.length);
-      expect(logs.every((l) => l.batch_status === 'failed')).toBe(true);
-    },
-  );
-
   it('decrypts the empty event list to no events (BATCH-002)', async () => {
     const empty = cases.find((c) => c.name === 'empty_event_list')!;
     expect(await consumeBatch(empty)).toEqual([]);
-    expect(await verifyBatch([], ZERO_STATE, empty.end_hash_hex)).toBe('verified');
   });
 });
 
@@ -268,6 +249,93 @@ describe('HPKE key wrapping (BATCH-005)', () => {
   });
 });
 
+describe('wrapped batch key length (BATCH-005)', () => {
+  it('fails a wrapped key that is neither 80 nor 1,168 bytes (BATCH-005)', async () => {
+    const x25519 = await generateUserKeyPair();
+    const xwing = await generateUserKeyPair('xwing');
+    for (const publicKey of [x25519.publicKey, xwing.publicKey]) {
+      // A sealed 16-byte value is a valid envelope of the wrong size for a batch key.
+      const sealed = await encryptForPublicKey(publicKey, new Uint8Array(16));
+      await expect(
+        unwrapBatchKey(x25519.privateKeyHandle, sealed, xwing.privateKeyHandle),
+      ).rejects.toThrow();
+    }
+  });
+});
+
+describe('X-Wing key wrapping (BATCH-005, BATCH-008)', () => {
+  const { cases } = loadVectors('hpke-xwing.json');
+
+  it('holds envelopes from both producers and every rejection case', () => {
+    const producers = cases.filter((c) => c.expect === 'ok').map((c) => c.producer);
+    expect(new Set(producers)).toEqual(new Set(['rust', 'ts']));
+    expect(cases.filter((c) => c.expect === 'fail').map((c) => c.name)).toEqual(
+      expect.arrayContaining([
+        'wrong_recipient_key',
+        'tampered_ml_kem_encapsulation',
+        'tampered_x25519_encapsulation',
+        'tampered_ciphertext_tag',
+        'truncated_envelope',
+        'truncated_encapsulated_key',
+        'oversized_envelope',
+      ]),
+    );
+  });
+
+  it.each(cases.map((c) => [`${c.name} (${c.producer}, ${c.expect})`, c]))('%s', async (_n, c) => {
+    expect(await xwingPublicKeyHex(c.recipient_private_key_hex)).toBe(c.recipient_public_key_hex);
+    const envelope = hexToBytes(c.envelope_hex);
+    const x25519 = (await generateUserKeyPair()).privateKeyHandle;
+    const xwing = await importXWingKey(c.recipient_private_key_hex);
+    if (c.expect === 'fail') {
+      await expect(openXWing(c.recipient_private_key_hex, envelope)).rejects.toThrow();
+      await expect(unwrapBatchKey(x25519, envelope, xwing)).rejects.toThrow();
+      return;
+    }
+    expect(envelope.length).toBe(XWING_ENC_LENGTH + c.plaintext_hex.length / 2 + 16);
+    expect(bytesToHex(await openXWing(c.recipient_private_key_hex, envelope))).toBe(
+      c.plaintext_hex,
+    );
+    expect(await privateKeyMatchesPublicKey(xwing, hexToBytes(c.recipient_public_key_hex))).toBe(
+      true,
+    );
+    if (c.plaintext_hex.length === 64) {
+      await expect(unwrapBatchKey(x25519, envelope, xwing)).resolves.toBeTruthy();
+    }
+  });
+
+  it('wraps a batch key to a vector public key in 1,168 bytes', async () => {
+    const c = cases.find((x) => x.expect === 'ok')!;
+    const batchKey = hexToBytes('5a'.repeat(32));
+    const sealed = await encryptForPublicKey(hexToBytes(c.recipient_public_key_hex), batchKey);
+    expect(sealed.length).toBe(1168);
+    expect(bytesToHex(await openXWing(c.recipient_private_key_hex, sealed))).toBe(
+      bytesToHex(batchKey),
+    );
+  });
+});
+
+describe('X-Wing draft vectors (BATCH-008)', () => {
+  const { cases } = loadVectors('xwing-draft11.json');
+
+  it.each(cases.map((c) => [c.name, c]))('%s', async (_name, c) => {
+    expect(xwingKem.id).toBe(0x647a);
+    expect(await xwingPublicKeyHex(c.seed_hex)).toBe(c.public_key_hex);
+
+    // The library's shared secret and enc buffers are compared whole.
+    const recipientPublicKey = await xwingKem.deserializePublicKey(hexToBytes(c.public_key_hex));
+    const encapsulated = await xwingKem.encap({ recipientPublicKey, ekm: hexToBytes(c.eseed_hex) });
+    expect(bytesToHex(new Uint8Array(encapsulated.enc))).toBe(c.ciphertext_hex);
+    expect(bytesToHex(new Uint8Array(encapsulated.sharedSecret))).toBe(c.shared_secret_hex);
+
+    const decapsulated = await xwingKem.decap({
+      recipientKey: await xwingPrivateKey(c.seed_hex),
+      enc: hexToBytes(c.ciphertext_hex),
+    });
+    expect(bytesToHex(new Uint8Array(decapsulated))).toBe(c.shared_secret_hex);
+  });
+});
+
 describe('password auth derivation (API-015, API-016)', () => {
   const { cases } = loadVectors('password-auth.json');
 
@@ -306,10 +374,10 @@ describe('password auth derivation (API-015, API-016)', () => {
   });
 });
 
-describe('seed script batches (BATCH-002, BATCH-006)', () => {
+describe('seed script batches (BATCH-002)', () => {
   // scripts/seed/batch.ts is a second TypeScript producer of the batch format. Its output
-  // must verify with the production consumer.
-  it('builds batches that the production consumer decrypts and verifies', async () => {
+  // must open with the production consumer.
+  it('builds batches that the production consumer decrypts', async () => {
     const batchCase = loadVectors('batch.json').cases.find(
       (c) => c.name === 'every_known_event_type',
     )!;
@@ -328,7 +396,6 @@ describe('seed script batches (BATCH-002, BATCH-006)', () => {
     const payload = decode(
       await decompressGzip(await decryptBatch(key, built.blob)),
     ) as Uint8Array[];
-    expect(await verifyBatch(payload, ZERO_STATE, built.endHashHex)).toBe('verified');
     const decoded = payload.map((p) => decode(p) as Json);
     expect(decoded.map((d) => d.type)).toEqual(events.map((e) => e.type));
     expect(decoded.map((d) => d.ts)).toEqual(events.map((e) => e.ts));
@@ -373,6 +440,32 @@ describe.skipIf(!process.env.REGENERATE_TS_VECTORS)(
         });
       }
       writeMerged('hpke.json', produced, (c) => c.producer !== 'ts');
+    });
+
+    it('hpke-xwing.json: envelopes sealed by encryptForPublicKey', async () => {
+      const recipient = loadVectors('hpke-xwing.json').cases.find(
+        (c) => c.producer === 'rust' && c.expect === 'ok',
+      )!;
+      const plaintext = Uint8Array.from({ length: 32 }, (_, i) => 255 - i);
+      const sealed = await encryptForPublicKey(
+        hexToBytes(recipient.recipient_public_key_hex),
+        plaintext,
+      );
+      writeMerged(
+        'hpke-xwing.json',
+        [
+          {
+            name: 'ts_sealed_batch_key',
+            producer: 'ts',
+            expect: 'ok',
+            recipient_private_key_hex: recipient.recipient_private_key_hex,
+            recipient_public_key_hex: recipient.recipient_public_key_hex,
+            plaintext_hex: bytesToHex(plaintext),
+            envelope_hex: bytesToHex(sealed),
+          },
+        ],
+        (c) => c.producer !== 'ts',
+      );
     });
 
     it('batch.json: batches built by scripts/seed/batch.ts', async () => {
@@ -423,8 +516,6 @@ describe.skipIf(!process.env.REGENERATE_TS_VECTORS)(
           encoding: 'seed_js_msgpack',
           events,
           encoded_events_hex: payload.map(bytesToHex),
-          content_hashes_hex: payload.map((p) => createHash('sha256').update(p).digest('hex')),
-          end_hash_hex: built.endHashHex,
           recipient_private_key_hex: rustCase.recipient_private_key_hex,
           recipient_public_key_base64: rustCase.recipient_public_key_base64,
           access_key_base64: Buffer.from(accessKey).toString('base64'),
