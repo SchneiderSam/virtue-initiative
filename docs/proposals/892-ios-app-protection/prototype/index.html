@@ -27,15 +27,72 @@
       }
       body {
         margin: 0;
-        padding: 24px 16px 48px;
+        padding: 0 0 48px;
         background: var(--bg);
         color: var(--text);
         font: 15px/1.5 var(--sans);
       }
-      main,
-      header {
-        max-width: 1120px;
-        margin: 0 auto;
+      .proto {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 20px;
+        padding: 8px 16px;
+        background: var(--text);
+        color: var(--bg);
+        font-size: 14px;
+      }
+      .proto h1 {
+        font-size: 16px;
+      }
+      .proto .group {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+      }
+      .proto button,
+      .proto select {
+        min-height: 36px;
+        padding: 4px 12px;
+        border: 1px solid #5d5a4e;
+        border-radius: 4px;
+        background: transparent;
+        color: inherit;
+      }
+      .proto option {
+        color: var(--text);
+        background: var(--surface);
+      }
+      .proto [aria-pressed='true'] {
+        background: var(--bg);
+        color: var(--text);
+        font-weight: 600;
+      }
+      .proto :focus-visible {
+        outline-color: var(--bg);
+      }
+      .proto label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .proto .end {
+        margin-left: auto;
+      }
+      .new {
+        margin-left: 6px;
+        padding: 0 6px;
+        border-radius: 2px;
+        background: #c9a56b;
+        color: var(--text);
+        font-size: 12.5px;
+      }
+      [hidden] {
+        display: none !important;
       }
       h1,
       h2,
@@ -45,7 +102,7 @@
         margin: 0;
       }
       h1 {
-        font-size: 28px;
+        font-size: 16px;
       }
       h2 {
         font-size: 20px;
@@ -63,9 +120,11 @@
       }
       main {
         display: grid;
-        grid-template-columns: 340px minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1fr) 320px;
         gap: 32px;
-        margin-top: 24px;
+        max-width: 1180px;
+        margin: 24px auto 0;
+        padding: 0 16px;
       }
       button,
       select,
@@ -95,7 +154,34 @@
         border-color: var(--accent);
         font-weight: 600;
       }
+      .web {
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: var(--surface);
+      }
+      .web .day[aria-pressed='true'] {
+        background: var(--bg);
+      }
+      .webhead {
+        padding: 12px 20px;
+        border-bottom: 1px solid var(--border);
+        font: 600 16px var(--serif);
+      }
+      .webhead span {
+        float: right;
+        font: 13px/24px var(--sans);
+        color: var(--muted);
+      }
+      .webbody {
+        padding: 20px;
+      }
+      .webbody h2 {
+        font-size: 22px;
+      }
       .phone {
+        width: 100%;
+        max-width: 340px;
+        margin: 0 auto;
         border: 8px solid var(--text);
         border-radius: 40px;
         background: var(--surface);
@@ -339,63 +425,65 @@
         main {
           grid-template-columns: minmax(0, 1fr);
         }
-        .phone {
-          width: 100%;
-          max-width: 340px;
-          margin: 0 auto;
-        }
       }
     </style>
   </head>
   <body>
-    <header>
-      <h1>iOS app protection</h1>
-      <p class="muted">
-        Click dummy for a proposal. Nothing is recorded, locked or sent. App names and past days are
-        made up.
-      </p>
+    <header class="proto">
+      <h1>App protection: click dummy</h1>
+      <div class="group" role="group" aria-label="Perspective" id="roles"></div>
+      <div class="group" role="group" aria-label="View" id="views"></div>
+      <select id="situation" aria-label="Jump to a situation"></select>
+      <div class="group end">
+        <label><input type="checkbox" id="notesOn" checked /> Notes</label>
+        <button data-do="reset">Reset</button>
+      </div>
     </header>
     <main>
       <div>
-        <div class="phone">
+        <div class="phone" id="me">
           <div class="bar"><span id="clock"></span><span id="status"></span></div>
           <div id="banner"></div>
           <div class="screen" id="screen"></div>
           <button class="home" data-do="home">Home screen</button>
         </div>
+        <div class="web" id="partner">
+          <div class="webhead">Virtue <span>Signed in as Alex, partner of Sam</span></div>
+          <div class="webbody" data-view="report">
+            <h2>Sam's report</h2>
+            <p id="summary"></p>
+            <div id="days"></div>
+            <div class="axis"><span>0:00</span><span>12:00</span><span>24:00</span></div>
+            <div class="legend" id="legend"></div>
+            <h3 id="gapTitle" style="margin-top: 16px"></h3>
+            <ul id="gaps"></ul>
+            <p class="muted">
+              This overview covers protected apps only. A gap means Virtue was not monitoring them.
+              It does not mean that something happened.
+            </p>
+          </div>
+          <div class="webbody" data-view="log">
+            <h2>Sam's log for today</h2>
+            <ul id="log"></ul>
+          </div>
+          <div class="webbody" data-view="emails">
+            <h2>Emails Alex received</h2>
+            <ul id="mails"></ul>
+          </div>
+        </div>
       </div>
-      <div>
+      <aside>
         <section>
           <h2>Simulate</h2>
           <p class="muted" id="hint"></p>
           <div class="sim" id="sim"></div>
         </section>
-        <section>
-          <h2>Draft rules on this screen</h2>
+        <section id="notes">
+          <h2>Draft rules for this view</h2>
           <ul id="rules"></ul>
+          <p class="muted">Nothing is recorded, locked or sent. Names and past days are made up.</p>
         </section>
-        <section>
-          <h2>What the partner sees</h2>
-          <p id="summary"></p>
-          <div id="days"></div>
-          <div class="axis"><span>0:00</span><span>12:00</span><span>24:00</span></div>
-          <div class="legend" id="legend"></div>
-          <h3 id="gapTitle" style="margin-top: 16px"></h3>
-          <ul id="gaps"></ul>
-          <p class="muted">
-            This overview covers protected apps only. A gap means Virtue was not monitoring them. It
-            does not mean that something happened.
-          </p>
-        </section>
-        <section>
-          <h2>Emails to partners</h2>
-          <ul id="mails"></ul>
-        </section>
-        <section>
-          <h2>Log for today</h2>
-          <ul id="log"></ul>
-        </section>
-      </div>
+      </aside>
     </main>
     <script>
       const $ = (id) => document.getElementById(id);
@@ -491,7 +579,10 @@
         ],
       ];
 
-      const S = {
+      const initial = () => ({
+        role: 'me',
+        view: 'report',
+        seen: 0,
         now: 600,
         mode: 'locked',
         since: 0,
@@ -515,6 +606,55 @@
         waiting: [],
         sendAt: null,
         mails: [],
+      });
+      const S = initial();
+      const reset = () => Object.assign(S, initial(), { role: S.role, view: S.view });
+
+      const VIEWS = {
+        me: {
+          home: 'Home screen',
+          shield: 'Locked app',
+          unlock: 'Unlock',
+          code: 'Code',
+          settings: 'Settings',
+        },
+        partner: { report: 'Report', log: 'Log', emails: 'Emails' },
+      };
+      const PARENT = { app: 'shield', picker: 'unlock', confirm: 'settings' };
+      const PARTNER_RULES = {
+        report: ['AP-02', 'AP-10'],
+        log: ['AP-02', 'AP-09'],
+        emails: ['AP-08', 'AP-09'],
+      };
+      // Each one starts from a fresh state and plays the same actions the phone offers.
+      const SITUATIONS = {
+        'Apps are locked': () => {},
+        'Recording is running': () => {
+          DO.record();
+          advance(20);
+        },
+        'iOS stopped the recording': () => {
+          S.level = 'backup';
+          DO.record();
+          advance(20);
+          DO.system();
+        },
+        'Opened with a code': () => {
+          S.level = 'flexible';
+          DO.submit();
+          advance(5);
+        },
+        'Virtue crashed': () => {
+          DO.record();
+          advance(20);
+          DO.crash();
+          advance(5);
+        },
+        'Protection was turned off': () => {
+          DO.power();
+          DO.confirm();
+          advance(30);
+        },
       };
 
       const two = (n) => String(n).padStart(2, '0');
@@ -671,6 +811,13 @@
           return false;
         },
         day: (day) => (S.day = Number(day)),
+        role: (role) => (S.role = role),
+        view: (view) => {
+          if (S.role === 'partner') S.view = view;
+          else if (view === 'shield') DO.open([...S.apps][0]);
+          else DO[view]();
+        },
+        reset,
       };
 
       const CHANGE = {
@@ -790,6 +937,10 @@
       }
 
       function hint() {
+        if (S.waiting.length)
+          return `An email with ${count(S.waiting.length, 'change')} is waiting. It is sent at ${time(S.sendAt)}, or when you leave Virtue.`;
+        if (S.role === 'partner')
+          return 'You see what the partner sees. Switch to Me to use the phone.';
         if (S.screen === 'code') return 'Type the code on the phone, or let the dummy fill it in.';
         if (S.mode === 'recording')
           return 'A recording is running. Let time pass, then stop it in different ways.';
@@ -819,7 +970,31 @@
           button('Restart the iPhone', 'restart') +
           (S.screen === 'code' ? button('Fill in the code', 'fill') : '') +
           `<label><input type="checkbox" data-change="failNext" ${S.failNext ? 'checked' : ''}> Next recording fails to start</label>`;
-        $('rules').innerHTML = SCREEN_RULES[S.screen]
+        const me = S.role === 'me';
+        const view = me ? PARENT[S.screen] || S.screen : S.view;
+        const entries = S.log.length + S.mails.length;
+        if (!me) S.seen = entries;
+        const fresh = entries - S.seen;
+        const chip = (action, id, label, on, off = false) =>
+          `<button data-do="${action}" data-arg="${id}" aria-pressed="${on}" ${off ? 'disabled' : ''}>${label}</button>`;
+        $('roles').innerHTML =
+          chip('role', 'me', 'Me', me) +
+          chip(
+            'role',
+            'partner',
+            `Partner${fresh ? `<span class="new">${fresh} new</span>` : ''}`,
+            !me,
+          );
+        const noCode = !codeAllowed() || S.mode === 'off' || S.used >= S.limit;
+        $('views').innerHTML = Object.entries(VIEWS[S.role])
+          .map(([id, label]) => chip('view', id, label, id === view, id === 'code' && noCode))
+          .join('');
+        $('me').hidden = !me;
+        $('partner').hidden = me;
+        for (const el of document.querySelectorAll('[data-view]'))
+          el.hidden = el.dataset.view !== S.view;
+        history.replaceState(null, '', `#${S.role}/${view}`);
+        $('rules').innerHTML = (me ? SCREEN_RULES[S.screen] : PARTNER_RULES[S.view])
           .map((id) => `<li><span class="id">${id}</span>${RULES[id]}</li>`)
           .join('');
 
@@ -863,15 +1038,13 @@
           : '<li>No gaps on this day.</li>';
         const list = (changes) => changes.map((text) => `<br>${text}`).join('');
         $('mails').innerHTML =
-          (S.waiting.length
-            ? `<li class="entry"><time>${time(S.sendAt)}</time><span><span class="tag">Waiting</span> Sent at this time, or when you leave Virtue.${list(S.waiting)}</span></li>`
-            : '') +
-            S.mails
-              .map(
-                (m) =>
-                  `<li class="entry"><time>${time(m.at)}</time><span><b>App protection was loosened</b>${list(m.changes)}</span></li>`,
-              )
-              .join('') || '<li class="muted">None yet. Loosen a setting to send one.</li>';
+          S.mails
+            .map(
+              (m) =>
+                `<li class="entry"><time>${time(m.at)}</time><span><b>Sam loosened App Protection</b>${list(m.changes)}</span></li>`,
+            )
+            .join('') ||
+          '<li class="muted">No emails yet. Switch to Me and loosen a setting to send one.</li>';
         $('log').innerHTML = S.log.length
           ? S.log
               .map(
@@ -879,7 +1052,7 @@
                   `<li class="entry"><time>${time(e.at)}</time><span>${e.text} ${e.tag ? `<span class="tag">${e.tag}</span>` : ''}</span></li>`,
               )
               .join('')
-          : '<li class="muted">Nothing yet. Use the phone to create entries.</li>';
+          : '<li class="muted">No entries yet. Switch to Me and use the phone to create some.</li>';
       }
 
       document.addEventListener('click', (event) => {
@@ -904,6 +1077,35 @@
         document.addEventListener(type, (event) => {
           if (event.target.id === 'typed') event.preventDefault();
         });
+      $('situation').innerHTML =
+        '<option value="">Jump to a situation</option>' +
+        Object.keys(SITUATIONS)
+          .map((name) => `<option>${name}</option>`)
+          .join('');
+      $('situation').addEventListener('change', (event) => {
+        const name = event.target.value;
+        event.target.value = '';
+        if (!name) return;
+        reset();
+        S.screen = 'unlock';
+        SITUATIONS[name]();
+        if (S.screen === 'settings') S.screen = 'unlock';
+        render();
+      });
+      $('notesOn').addEventListener(
+        'change',
+        (event) => ($('notes').hidden = !event.target.checked),
+      );
+
+      // Links such as index.html#partner/report open that view.
+      function openLink() {
+        const [role, view] = location.hash.slice(1).split('/');
+        if (!VIEWS[role]) return;
+        S.role = role;
+        if (VIEWS[role][view] && !(view === 'code' && !codeAllowed())) DO.view(view);
+      }
+      window.addEventListener('hashchange', () => (openLink(), render()));
+      openLink();
       render();
     </script>
   </body>

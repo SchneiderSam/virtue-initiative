@@ -13,7 +13,8 @@ open without monitoring.
 | [Draft spec](SPEC-DRAFT.md)         | The same behavior as rules, with draft IDs `AP-01` to `AP-12`. |
 | This page                           | Why, what must be proven first, and in what order to build it. |
 
-The click dummy shows which draft rules apply to each screen. If the two disagree, the draft spec
+The bar at the top of the click dummy switches between the person's iPhone (Me) and what their
+partner sees (Partner). Both show the same simulated day. Each view lists the draft rules it shows. If the two disagree, the draft spec
 wins.
 
 ## Why
