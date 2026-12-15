@@ -178,115 +178,649 @@
       .webbody h2 {
         font-size: 22px;
       }
+      /* The iPhone: system components as iOS 26 and later draw them, in the colors of VirtueBrand.swift. */
       .phone {
+        --good: #2f7d4f;
+        --bad: #c0392b;
+        --ochre: #a67f3d;
+        --glass: rgba(255, 255, 255, 0.55);
+        position: relative;
         width: 100%;
-        max-width: 340px;
+        max-width: 382px;
+        height: 800px;
         margin: 0 auto;
-        border: 8px solid var(--text);
-        border-radius: 40px;
-        background: var(--surface);
-        height: 660px;
-        display: flex;
-        flex-direction: column;
         overflow: hidden;
+        border: 10px solid #0b0b0c;
+        border-radius: 58px;
+        box-shadow:
+          0 0 0 2px #8d8a83,
+          0 24px 48px rgba(27, 26, 22, 0.22);
+        background: var(--bg);
+        font:
+          17px/1.3 -apple-system,
+          'SF Pro Text',
+          system-ui,
+          sans-serif;
+        letter-spacing: -0.01em;
+      }
+      .phone p,
+      .phone h3 {
+        margin: 0;
+        font-family: inherit;
+      }
+      .phone button {
+        min-height: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+      }
+      .phone svg {
+        display: block;
+        flex: none;
       }
       .bar {
-        display: flex;
-        justify-content: space-between;
-        padding: 10px 22px 6px;
-        font-size: 13px;
-        font-weight: 600;
-      }
-      .rec {
-        color: var(--danger);
-      }
-      .note {
-        margin: 4px 12px;
-        text-align: left;
-        font-size: 13.5px;
-        background: var(--subtle);
-      }
-      .screen {
-        flex: 1;
-        overflow: auto;
-        padding: 12px 18px;
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-      }
-      .center {
-        justify-content: center;
-        text-align: center;
-      }
-      .home {
-        min-height: 40px;
-        border: 0;
-        background: none;
-        font-size: 13px;
-        color: var(--muted);
-      }
-      .icons {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 12px;
-      }
-      .icon {
-        padding: 14px 4px;
-        font-size: 13px;
-      }
-      .icon span {
-        display: block;
-        font-size: 11.5px;
-        color: var(--muted);
-      }
-      .push {
-        flex: 1;
-      }
-      .opt {
-        display: flex;
-        gap: 10px;
-        align-items: flex-start;
-        border: 1px solid var(--border);
-        border-radius: 4px;
-        padding: 8px 10px;
-        cursor: pointer;
-      }
-      .opt:has(:checked) {
-        border-color: var(--accent);
-        box-shadow: inset 0 0 0 1px var(--accent);
-      }
-      .opt small {
-        display: block;
-        color: var(--muted);
-      }
-      .opt input {
-        margin-top: 4px;
-        accent-color: var(--accent);
-      }
-      .line {
+        position: absolute;
+        inset: 0 0 auto;
+        z-index: 4;
         display: flex;
         justify-content: space-between;
         align-items: center;
-        min-height: 36px;
+        height: 54px;
+        padding: 6px 26px 0 30px;
+        font-weight: 600;
+        pointer-events: none;
       }
-      .line select {
-        min-height: 36px;
+      .bar::before {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 11px;
+        width: 118px;
+        height: 34px;
+        margin-left: -59px;
+        border-radius: 17px;
+        background: #000;
+      }
+      .bar > span {
+        position: relative;
+        display: flex;
+        gap: 6px;
+      }
+      .bar .rec {
+        margin: 0 -12px;
+        padding: 3px 12px;
+        border-radius: 14px;
+        background: #d92d23;
+        color: #fff;
+      }
+      .light .bar {
+        color: #fff;
+      }
+      .phone .indicator {
+        position: absolute;
+        bottom: 0;
+        left: 50%;
+        z-index: 6;
+        width: 180px;
+        height: 26px;
+        margin-left: -90px;
+      }
+      .indicator::after {
+        content: '';
+        position: absolute;
+        left: 20px;
+        right: 20px;
+        bottom: 8px;
+        height: 5px;
+        border-radius: 3px;
+        background: #000;
+      }
+      .light .indicator::after {
+        background: #fff;
+      }
+      .screen,
+      .layer {
+        position: absolute;
+        inset: 0;
+      }
+      .scroll {
+        position: absolute;
+        inset: 0;
+        overflow: auto;
+        scrollbar-width: none;
+        padding: 62px 16px 48px;
+      }
+      .glass {
+        background: var(--glass);
+        -webkit-backdrop-filter: blur(22px) saturate(1.7);
+        backdrop-filter: blur(22px) saturate(1.7);
+        box-shadow:
+          inset 0 0 0 0.5px rgba(255, 255, 255, 0.8),
+          inset 0 1px 1px rgba(255, 255, 255, 0.9),
+          0 4px 18px rgba(27, 26, 22, 0.12);
+      }
+      .phone .note {
+        --glass: rgba(251, 247, 234, 0.82);
+        position: absolute;
+        inset: 56px 10px auto;
+        z-index: 5;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        width: auto;
+        padding: 12px 14px;
+        border-radius: 26px;
+        background: var(--glass);
+        text-align: left;
+        font-size: 15px;
+      }
+      .note b {
+        display: flex;
+        justify-content: space-between;
+      }
+      .note i {
+        font-weight: 400;
+        font-style: normal;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .note > span:last-child {
+        flex: 1;
+      }
+      /* Home Screen */
+      .wall {
+        background:
+          radial-gradient(circle at 20% 12%, #8fa582 0, transparent 46%),
+          radial-gradient(circle at 88% 42%, #a67f3d 0, transparent 48%),
+          linear-gradient(170deg, #55786a, #1e3a2e 78%);
+      }
+      .icons {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 22px 0;
+        padding-top: 16px;
+      }
+      .phone .icon {
+        display: grid;
+        justify-items: center;
+        gap: 6px;
+        color: #fff;
+        font-size: 12.5px;
+      }
+      .icon > span:last-child {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+      }
+      .tile {
+        display: grid;
+        flex: none;
+        place-items: center;
+        width: 62px;
+        height: 62px;
+        border-radius: 16px;
+        color: #fff;
+        box-shadow: inset 0 0.5px 0.5px rgba(255, 255, 255, 0.6);
+      }
+      .tile.small {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+      }
+      .tile.row {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+      }
+      .dim .tile {
+        filter: saturate(0.35) brightness(0.55);
+      }
+      .Social {
+        background: linear-gradient(160deg, #f4776b, #b93c7c);
+      }
+      .Forum {
+        background: linear-gradient(160deg, #f3a44a, #d8622b);
+      }
+      .Video {
+        background: linear-gradient(160deg, #5f8df0, #3b4bb8);
+      }
+      .Maps {
+        background: linear-gradient(160deg, #62c07f, #2c8a6d);
+      }
+      .Virtue {
+        background: linear-gradient(170deg, #fffdf6, #ebe4ce);
+      }
+      .dock {
+        --glass: rgba(255, 255, 255, 0.24);
+        position: absolute;
+        inset: auto 12px 26px;
+        display: flex;
+        justify-content: center;
+        padding: 14px;
+        border-radius: 36px;
+      }
+      .dock .icon > span:last-child {
+        position: absolute;
+        opacity: 0;
+      }
+      /* Pushed screens */
+      .nav {
+        position: absolute;
+        inset: 0 0 auto;
+        z-index: 2;
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        height: 106px;
+        padding: 54px 16px 0;
+        background: linear-gradient(var(--bg) 70%, rgba(244, 239, 227, 0));
+      }
+      .nav h3 {
+        font-size: 17px;
+        font-weight: 600;
+      }
+      .phone .round {
+        display: grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        border-radius: 22px;
+        color: var(--text);
+      }
+      .phone .round.glass {
+        background: var(--glass);
+      }
+      .phone .round.done {
+        background: var(--accent);
+        color: #fff;
+      }
+      .nav + .scroll {
+        padding-top: 114px;
+      }
+      /* Inset grouped list */
+      .head {
+        padding: 22px 16px 7px;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      .phone .foot {
+        padding: 7px 16px 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .list {
+        overflow: hidden;
+        border-radius: 26px;
+        background: var(--surface);
+      }
+      .phone .cell {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        width: 100%;
+        min-height: 52px;
+        padding: 10px 16px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .cell + .cell::before {
+        content: '';
+        position: absolute;
+        inset: 0 16px auto;
+        border-top: 0.5px solid #cfc6ae;
+      }
+      .phone .still {
+        color: var(--muted);
+        cursor: default;
+      }
+      .cell > .grow {
+        flex: 1;
+      }
+      .cell small {
+        display: block;
+        margin-top: 2px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .cell .value {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--muted);
+      }
+      .cell .chev {
+        color: #b5ad97;
+      }
+      .cell select {
+        appearance: none;
+        border: 0;
+        background: none;
+        color: var(--muted);
+        text-align: right;
+        cursor: pointer;
+      }
+      .cell .tick {
+        visibility: hidden;
+        color: var(--accent);
+      }
+      .cell input:checked ~ .tick {
+        visibility: visible;
+      }
+      .cell input:not([role='switch']) {
+        position: absolute;
+        opacity: 0;
+      }
+      .cell:has(:focus-visible) {
+        outline: 2px solid var(--accent);
+        outline-offset: -3px;
+        border-radius: 26px;
+      }
+      .cell .pick {
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        border: 1.5px solid #b5ad97;
+        border-radius: 12px;
+        color: transparent;
+      }
+      .cell input:checked ~ .pick {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: #fff;
+      }
+      .cell [role='switch'] {
+        appearance: none;
+        position: relative;
+        width: 63px;
+        height: 28px;
+        margin: 0;
+        border-radius: 14px;
+        background: #d5cdb7;
+        cursor: pointer;
+        transition: background 0.2s;
+      }
+      .cell [role='switch']::after {
+        content: '';
+        position: absolute;
+        inset: 2px auto 2px 2px;
+        width: 38px;
+        border-radius: 12px;
+        background: #fff;
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+        transition: translate 0.2s;
+      }
+      .cell [role='switch']:checked {
+        background: var(--good);
+      }
+      .cell [role='switch']:checked::after {
+        translate: 21px 0;
+      }
+      /* Virtue's Home: logo header, status ring, buttons */
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        height: 44px;
+        margin-bottom: 30px;
+        font-size: 19px;
+        font-weight: 600;
+      }
+      .brand button {
+        margin-left: auto;
+      }
+      .focus {
+        display: grid;
+        justify-items: center;
+        gap: 12px;
+        text-align: center;
+      }
+      .focus h3 {
+        font-size: 27px;
+        font-weight: 600;
+      }
+      .focus p,
+      .sheet p {
+        color: var(--muted);
+      }
+      .ring {
+        display: grid;
+        place-items: center;
+        width: 112px;
+        height: 112px;
+        border: 6px solid currentColor;
+        border-radius: 50%;
+        background: var(--surface);
+      }
+      .ring.good {
+        color: var(--good);
+      }
+      .ring.warn {
+        color: var(--ochre);
+      }
+      .ring.bad {
+        color: var(--bad);
+      }
+      .ring.none {
+        color: #8d8874;
+      }
+      .ring.mini {
+        width: 76px;
+        height: 76px;
+        border-width: 4px;
+      }
+      .stack {
+        display: grid;
+        gap: 10px;
+        width: 100%;
+        margin-top: 10px;
+      }
+      .phone .cta {
+        width: 100%;
+        min-height: 50px;
+        padding: 12px 18px;
+        border-radius: 25px;
+        background: rgba(30, 58, 46, 0.1);
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .phone .cta.main {
+        background: var(--accent);
+        color: #fff;
+        box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.28);
+      }
+      .phone .cta.red {
+        background: rgba(192, 57, 43, 0.12);
+        color: var(--bad);
+      }
+      .phone button:not(:disabled):active {
+        opacity: 0.6;
+      }
+      .phone .error {
+        color: var(--bad);
+        font-size: 15px;
+      }
+      /* Alerts and sheets */
+      .veil {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        display: grid;
+        background: rgba(27, 26, 22, 0.28);
+      }
+      .alert {
+        --glass: rgba(251, 247, 234, 0.92);
+        place-self: center;
+        width: 300px;
+        padding: 22px 16px 16px;
+        border-radius: 34px;
+      }
+      .alert h3,
+      .alert p {
+        padding: 0 8px;
+      }
+      .alert h3 {
+        margin-bottom: 6px;
+        font-size: 17px;
+      }
+      .alert p {
+        font-size: 15px;
+      }
+      .alert .stack {
+        margin-top: 18px;
+      }
+      .sheet {
+        align-self: end;
+        max-height: calc(100% - 62px);
+        overflow: auto;
+        scrollbar-width: none;
+        margin: 0 8px 8px;
+        padding: 16px 16px 34px;
+        border-radius: 38px 38px 42px 42px;
         background: var(--bg);
-        border: 1px solid var(--border);
+      }
+      .sheet.tall {
+        height: calc(100% - 62px);
+        margin: 0;
+        border-radius: 38px 38px 0 0;
+      }
+      .sheethead {
+        display: grid;
+        grid-template-columns: 44px 1fr 44px;
+        align-items: center;
+        margin-bottom: 18px;
+        text-align: center;
+      }
+      .sheethead h3 {
+        font-size: 17px;
+      }
+      .middle {
+        display: grid;
+        justify-items: center;
+        gap: 12px;
+        padding: 4px 8px 8px;
+        text-align: center;
+      }
+      .middle h3 {
+        font-size: 22px;
       }
       .code {
-        font: 17px/1.7 var(--mono);
-        background: var(--subtle);
-        padding: 10px;
+        margin: 16px 0;
+        padding: 16px 8px;
+        border-radius: 22px;
+        background: var(--surface);
+        font:
+          600 21px/1.6 ui-monospace,
+          'SF Mono',
+          Menlo,
+          Consolas,
+          monospace;
+        text-align: center;
+        -webkit-user-select: none;
         user-select: none;
       }
-      .screen input[type='text'] {
+      .phone input[type='text'] {
         width: 100%;
-        min-height: 44px;
-        padding: 8px;
-        font: 16px var(--mono);
-        border: 1px solid var(--border);
-        background: var(--bg);
+        min-height: 52px;
+        padding: 10px 18px;
+        border: 0;
+        border-radius: 26px;
+        background: var(--surface);
+        font:
+          17px ui-monospace,
+          'SF Mono',
+          Menlo,
+          Consolas,
+          monospace;
+      }
+      .sheet .hint {
+        margin: 12px 8px;
+        font-size: 14px;
+        text-align: center;
+      }
+      /* Shield, drawn by iOS over a locked app */
+      .shield {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        padding: 210px 26px 46px;
+        background: rgba(244, 239, 227, 0.86);
+        -webkit-backdrop-filter: blur(30px);
+        backdrop-filter: blur(30px);
+        text-align: center;
+      }
+      .shield h3 {
+        font-size: 24px;
+      }
+      .shield p {
+        color: var(--muted);
+      }
+      .shield .stack {
+        margin-top: auto;
+      }
+      /* A made-up app */
+      .fake {
+        overflow: hidden;
+        padding: 66px 16px;
+        background: #fff;
+      }
+      .fake h3 {
+        margin-bottom: 14px;
+        font-size: 32px;
+      }
+      .post {
+        margin-bottom: 18px;
+      }
+      .post i {
+        display: block;
+        height: 10px;
+        margin: 8px 0;
+        border-radius: 5px;
+        background: #e6e6ea;
+      }
+      .post i:last-child {
+        width: 60%;
+      }
+      .post div {
+        height: 190px;
+        border-radius: 20px;
+        opacity: 0.75;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .enter .nav,
+        .enter .nav + .scroll {
+          animation: push 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+        }
+        .enter .layer[inert] * {
+          animation: none;
+        }
+        .enter .sheet {
+          animation: rise 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+        }
+        .enter .alert {
+          animation: pop 0.2s ease-out;
+        }
+      }
+      @keyframes push {
+        from {
+          transform: translateX(40px);
+          opacity: 0;
+        }
+      }
+      @keyframes rise {
+        from {
+          transform: translateY(100%);
+        }
+      }
+      @keyframes pop {
+        from {
+          transform: scale(1.12);
+          opacity: 0;
+        }
       }
       section {
         border-top: 1px solid var(--border);
@@ -442,10 +976,12 @@
     <main>
       <div>
         <div class="phone" id="me">
-          <div class="bar"><span id="clock"></span><span id="status"></span></div>
+          <div class="bar">
+            <span id="clock"></span><span id="status" aria-hidden="true"></span>
+          </div>
           <div id="banner"></div>
           <div class="screen" id="screen"></div>
-          <button class="home" data-do="home">Home screen</button>
+          <button class="indicator" data-do="home" aria-label="Go to the Home Screen"></button>
         </div>
         <div class="web" id="partner">
           <div class="webhead">Virtue <span>Signed in as Alex, partner of Sam</span></div>
@@ -505,7 +1041,7 @@
       const GAPS = ['code-gap', 'crashed', 'off'];
       const LEASE = 15;
       const COLLECT = 5;
-      const VIRTUE = ['settings', 'confirm', 'unlock', 'picker', 'code'];
+      const VIRTUE = ['menu', 'apps', 'settings', 'confirm', 'unlock', 'picker', 'code'];
       const DAY_END = 1439;
       const RULES = {
         'AP-01': 'Protection is off until the person turns it on.',
@@ -526,6 +1062,8 @@
         home: ['AP-04', 'AP-10'],
         settings: ['AP-01', 'AP-02', 'AP-03', 'AP-08'],
         confirm: ['AP-08'],
+        apps: ['AP-02', 'AP-08'],
+        menu: ['AP-01'],
         shield: ['AP-04'],
         unlock: ['AP-03', 'AP-05', 'AP-07'],
         picker: ['AP-05'],
@@ -606,6 +1144,7 @@
         waiting: [],
         sendAt: null,
         mails: [],
+        draft: new Set(),
       });
       const S = initial();
       const reset = () => Object.assign(S, initial(), { role: S.role, view: S.view });
@@ -620,7 +1159,13 @@
         },
         partner: { report: 'Report', log: 'Log', emails: 'Emails' },
       };
-      const PARENT = { app: 'shield', picker: 'unlock', confirm: 'settings' };
+      const PARENT = {
+        app: 'shield',
+        picker: 'unlock',
+        menu: 'unlock',
+        apps: 'settings',
+        confirm: 'settings',
+      };
       const PARTNER_RULES = {
         report: ['AP-02', 'AP-10'],
         log: ['AP-02', 'AP-09'],
@@ -734,19 +1279,40 @@
       const plain = (text) => text.replace(/\s/g, '');
 
       // A change is applied at once, or after confirmation when it emails partners (AP-08).
-      function change(text, weaker, apply) {
+      function change(text, weaker, apply, title = 'Loosen Protection?', action = 'Change') {
         if (!weaker) {
           apply();
           log(text);
         } else {
-          S.pending = { text, apply };
+          S.pending = { text, apply, title, action };
           S.screen = 'confirm';
         }
       }
 
       const DO = {
         home: () => (S.screen = 'home'),
-        settings: () => (S.screen = 'settings'),
+        settings: () => ((S.message = ''), (S.screen = 'settings')),
+        menu: () => (S.screen = 'menu'),
+        apps: () => ((S.draft = new Set(S.apps)), (S.screen = 'apps')),
+        saveApps: () => {
+          const draft = S.draft;
+          const added = [...draft].filter((a) => !S.apps.has(a)).length;
+          const removed = [...S.apps].filter((a) => !draft.has(a)).length;
+          if (!draft.size) {
+            S.message = 'Choose at least one app, or turn App Protection off.';
+            return;
+          }
+          S.screen = 'settings';
+          if (!added && !removed) return;
+          const parts = [];
+          if (removed) parts.push(`${count(removed, 'app')} removed`);
+          if (added) parts.push(`${count(added, 'app')} added`);
+          change(
+            `The protected apps were changed: ${parts.join(', ')}, ${draft.size} protected now.`,
+            removed > 0,
+            () => (S.apps = draft),
+          );
+        },
         unlock: () => ((S.banner = ''), (S.message = ''), (S.screen = 'unlock')),
         open: (app) => ((S.app = app), (S.screen = isLocked(app) ? 'shield' : 'app')),
         picker: () => ((S.message = ''), (S.screen = 'picker')),
@@ -792,7 +1358,14 @@
         power: () => {
           if (S.mode === 'off')
             change('App protection was turned on.', false, () => setMode('locked'));
-          else change('App protection was turned off.', true, () => setMode('off'));
+          else
+            change(
+              'App protection was turned off.',
+              true,
+              () => setMode('off'),
+              'Turn Off App Protection?',
+              'Turn Off',
+            );
         },
         system: () => stopRecording(false),
         crash: () => {
@@ -827,18 +1400,8 @@
             RANK.indexOf(value) > RANK.indexOf(S.level),
             () => (S.level = value),
           ),
-        app: (value, on) => {
-          if (!on && S.apps.size === 1) {
-            S.message = 'Keep at least one app, or turn protection off.';
-            return;
-          }
-          const left = S.apps.size + (on ? 1 : -1);
-          change(
-            `An app was ${on ? 'added to' : 'removed from'} protection, which leaves ${count(left, 'protected app')}.`,
-            !on,
-            () => (on ? S.apps.add(value) : S.apps.delete(value)),
-          );
-        },
+        draft: (value, on) => (on ? S.draft.add(value) : S.draft.delete(value)),
+        power: () => DO.power(),
         minutes: (value) =>
           change(
             `Code unlocks were changed from ${S.minutes} to ${value} minutes.`,
@@ -856,78 +1419,181 @@
 
       const button = (label, action, arg = '', cls = '', off = false) =>
         `<button class="${cls}" data-do="${action}" data-arg="${arg}" ${off ? 'disabled' : ''}>${label}</button>`;
-      const select = (name, label, values, current, unit) =>
-        `<label class="line">${label}<select data-change="${name}">${values
-          .map(
-            (v) => `<option value="${v}" ${v === current ? 'selected' : ''}>${v}${unit}</option>`,
-          )
-          .join('')}</select></label>`;
+      // Own drawings in the style of SF Symbols, whose license limits them to Apple platforms.
+      const ICONS = {
+        back: '<path d="M15 4l-8 8 8 8"/>',
+        chev: '<path d="M9 5l7 7-7 7"/>',
+        updown: '<path d="M8 9.5L12 5l4 4.5M8 14.5l4 4.5 4-4.5"/>',
+        close: '<path d="M6 6l12 12M18 6L6 18"/>',
+        check: '<path d="M5 12.5l4.5 5L19 7"/>',
+        menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+        lock: '<rect x="5.5" y="11" width="13" height="9" rx="2.2" fill="currentColor"/><path d="M8.5 11V8a3.5 3.5 0 017 0v3"/>',
+        unlock:
+          '<rect x="4" y="11" width="13" height="9" rx="2.2" fill="currentColor"/><path d="M14 11V7.5a3.5 3.5 0 017 0V9"/>',
+        alert: '<path d="M12 5v9M12 18.6v.1"/>',
+        off: '<path d="M12 4v8M7.2 7a7 7 0 109.6 0"/>',
+        screen:
+          '<rect x="6.5" y="3" width="11" height="18" rx="2.6"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/>',
+        hourglass: '<path d="M7 4h10M7 20h10M8 4c0 5 8 6 8 8s-8 3-8 8M16 4c0 5-8 6-8 8s8 3 8 8"/>',
+        Social:
+          '<path d="M12 19S4.5 14.5 4.5 9.3A4 4 0 0112 7.4a4 4 0 017.5 1.9C19.5 14.5 12 19 12 19z" fill="currentColor"/>',
+        Forum: '<path d="M5 6h14v9.5h-7L8 19v-3.5H5z" fill="currentColor"/>',
+        Video: '<path d="M8.5 6v12l10-6z" fill="currentColor"/>',
+        Maps: '<path d="M12 20s-6-5.5-6-10a6 6 0 0112 0c0 4.5-6 10-6 10z" fill="currentColor"/><circle cx="12" cy="10" r="2" fill="#2c8a6d" stroke="none"/>',
+      };
+      const STATUS = `<svg width="18" height="17" viewBox="0 0 18 12" fill="currentColor"><rect y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" width="3" height="12" rx="1"/></svg>
+        <svg width="17" height="17" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M2.5 7.5a14 14 0 0119 0M6.5 12a8.500 8.500 0 0111 0"/><circle cx="12" cy="16.5" r="1.2" fill="currentColor"/></svg>
+        <svg width="27" height="17" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.8" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="20" height="9" rx="2.5" fill="currentColor"/></svg>`;
+      const icon = (name, size = 22, weight = 2.2) =>
+        `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${weight}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+      // The V of VirtueLogoShape in client/ios/app/Sources/VirtueIOSApp.swift.
+      const logo = (size) =>
+        `<svg width="${size}" height="${size * 1.07}" viewBox="21.459 201.684 54 58" fill="#163026" aria-hidden="true"><path d="M22.334 203.14L41.952 249.639 48.16 234.879 36.141 203.138zM64.839 203.161L43.551 252.456C43.551 252.456 50.473 261.429 55.923 247.815 62.757 230.379 69.101 220.585 74.555 203.156z"/></svg>`;
+      const tile = (app, size = '') => {
+        const scale = { row: [15, 18], small: [19, 22], '': [32, 36] }[size];
+        return `<span class="tile ${size} ${app}">${app === 'Virtue' ? logo(scale[0]) : icon(app, scale[1])}</span>`;
+      };
+      const round = (name, action, label, cls = 'glass') =>
+        `<button class="round ${cls}" data-do="${action}" aria-label="${label}">${icon(name)}</button>`;
+      const cta = (label, action, cls = '', off = false) =>
+        button(label, action, '', `cta ${cls}`, off);
+      const appIcon = (app) =>
+        `<button class="icon ${isLocked(app) ? 'dim' : ''}" data-do="${app === 'Virtue' ? 'unlock' : 'open'}" data-arg="${app}">${tile(app)}<span>${isLocked(app) ? icon('hourglass', 11, 2.6) : ''}${app}</span></button>`;
+      const sheet = (base, content, cls = '') =>
+        `<div class="layer" inert>${base}</div><div class="veil"><div class="sheet ${cls}" role="dialog" aria-modal="true">${content}</div></div>`;
+      const sheetHead = (title, close, done = '') =>
+        `<div class="sheethead">${round('close', close, 'Cancel')}<h3>${title}</h3>${done}</div>`;
+      const fakeApp = () =>
+        `<div class="layer fake"><h3>${S.app}</h3>${`<div class="post"><div class="${S.app}"></div><i></i><i></i></div>`.repeat(3)}</div>`;
+
+      function virtueHome() {
+        const left = S.limit - S.used;
+        const until = S.until === null ? '' : time(S.until);
+        const [kind, symbol, title, text] = {
+          off: ['none', 'off', 'App Protection Is Off', 'Your apps are not locked.'],
+          recording: [
+            'good',
+            'check',
+            'Your Apps Are Open',
+            'Virtue is monitoring your screen while you record.',
+          ],
+          'code-gap': [
+            'warn',
+            'unlock',
+            `Open Until ${until}`,
+            'Virtue is not monitoring your apps. Start a recording to turn monitoring on.',
+          ],
+          crashed: [
+            'bad',
+            'alert',
+            'Monitoring Stopped',
+            `Your apps will lock at ${until}. Start a recording to keep them open.`,
+          ],
+          locked: [
+            'none',
+            'lock',
+            'Your Apps Are Locked',
+            'Start a recording to open them. Virtue checks your screen on this iPhone.',
+          ],
+        }[S.mode];
+        const canRecord = !['off', 'recording'].includes(S.mode);
+        const offerCode = canRecord && S.mode !== 'code-gap' && codeAllowed();
+        const codeText =
+          left > 0
+            ? `A code opens your apps for ${S.minutes} minutes. Your partners will see this. You have ${left} left today.`
+            : 'You have used all your codes for today.';
+        return `<div class="scroll">
+          <div class="brand">${logo(28)}Virtue Initiative${round('menu', 'menu', 'Menu', '')}</div>
+          <div class="focus">
+            <div class="ring ${kind}">${icon(symbol, 50, 2.6)}</div>
+            <h3>${title}</h3><p>${text}</p>
+            ${S.message ? `<p class="error" role="alert">${S.message}</p>` : ''}
+            <div class="stack">
+              ${canRecord ? cta('Start Recording', 'picker', 'main') : ''}
+              ${S.mode === 'recording' ? cta('Stop Recording', 'stop', 'red') : ''}
+              ${offerCode ? cta('Use a Code', 'code', '', left <= 0) : ''}
+            </div>
+            ${offerCode ? `<p class="foot">${codeText}</p>` : ''}
+          </div>
+          <div class="list" style="margin-top: 28px">
+            <button class="cell" data-do="settings"><span class="grow">App Protection</span><span class="value">${S.mode === 'off' ? 'Off' : LEVELS[S.level][0]}<span class="chev">${icon('chev', 16)}</span></span></button>
+          </div></div>`;
+      }
+
+      function settings() {
+        const on = S.mode !== 'off';
+        const picker = (name, label, values, current, unit) =>
+          `<label class="cell"><span class="grow">${label}</span><span class="value"><select data-change="${name}">${values
+            .map(
+              (v) => `<option value="${v}" ${v === current ? 'selected' : ''}>${v}${unit}</option>`,
+            )
+            .join('')}</select>${icon('updown', 16)}</span></label>`;
+        const levels = RANK.map(
+          (l) =>
+            `<label class="cell"><input type="radio" name="level" data-change="level" value="${l}" ${S.level === l ? 'checked' : ''}><span class="grow">${LEVELS[l][0]}<small>${LEVELS[l][1]}</small></span><span class="tick">${icon('check', 20, 2.8)}</span></label>`,
+        ).join('');
+        const code =
+          S.level === 'strict'
+            ? ''
+            : `<div class="head">Code</div><div class="list">${picker('minutes', 'Opens Apps For', [15, 30, 60], S.minutes, ' min')}${picker('limit', 'Codes per Day', [1, 2, 3, 4, 5], S.limit, '')}</div>`;
+        return `<div class="nav">${round('back', 'unlock', 'Back')}<h3>App Protection</h3></div><div class="scroll">
+          <div class="list"><label class="cell"><span class="grow">App Protection</span><input type="checkbox" role="switch" data-change="power" ${on ? 'checked' : ''}></label></div>
+          <p class="foot">Protected apps stay locked unless Virtue is monitoring your screen.</p>
+          ${
+            on
+              ? `<div class="head">Apps</div><div class="list"><button class="cell" data-do="apps"><span class="grow">Protected Apps</span><span class="value">${S.apps.size}<span class="chev">${icon('chev', 16)}</span></span></button></div>
+                <div class="head">Level</div><div class="list" role="radiogroup" aria-label="Level">${levels}</div>${code}
+                <p class="foot">Your partners get an email when you loosen protection.</p>`
+              : ''
+          }</div>`;
+      }
 
       const SCREENS = {
-        home: () => `<div class="icons">
-          ${APPS.map((a) => `<button class="icon" data-do="open" data-arg="${a}">${a}<span>${isLocked(a) ? 'Locked' : 'Open'}</span></button>`).join('')}
-          <button class="icon" data-do="open" data-arg="Maps">Maps<span>Open</span></button>
-          <button class="icon primary" data-do="unlock">Virtue</button></div>`,
-        settings: () =>
-          S.mode === 'off'
-            ? `<h3>App Protection</h3><p>Lock the apps you choose unless Virtue is monitoring your screen.</p>
-               ${button('Turn On Protection', 'power', '', 'primary')}${button('Back', 'unlock')}`
-            : `<h3>App Protection</h3>
-          <b>Protected apps</b>
-          ${APPS.map((a) => `<label class="line">${a}<input type="checkbox" data-change="app" value="${a}" ${S.apps.has(a) ? 'checked' : ''}></label>`).join('')}
-          ${S.message ? `<p role="alert">${S.message}</p>` : ''}
-          <b>Level</b>
-          ${RANK.map((l) => `<label class="opt"><input type="radio" name="level" data-change="level" value="${l}" ${S.level === l ? 'checked' : ''}><span>${LEVELS[l][0]}<small>${LEVELS[l][1]}</small></span></label>`).join('')}
-          ${S.level === 'strict' ? '' : select('minutes', 'Code opens apps for', [15, 30, 60], S.minutes, ' min') + select('limit', 'Codes per day', [1, 2, 3, 4, 5], S.limit, '')}
-          ${button('Turn Off Protection', 'power')}${button('Back', 'unlock')}`,
-        confirm: () => `<div class="push"></div><h3>Tell your partners?</h3>
-          <p>${S.pending.text.replace(' was ', ' will be ').replace(' were ', ' will be ')}</p>
-          <p>Your partners will get an email about this change.</p>
-          ${button('Change and Notify Partners', 'confirm', '', 'primary')}${button('Cancel', 'cancel')}<div class="push"></div>`,
-        shield: () => `<div class="push"></div><h3>${S.app} is protected</h3>
-          <p>Open Virtue and start a recording to use this app.</p><div class="push"></div>
-          ${button('Open Virtue', 'unlock', '', 'primary')}${button('Close', 'home')}`,
-        unlock: () => {
-          const left = S.limit - S.used;
-          let body;
-          if (S.mode === 'off')
-            body = `<h3>App Protection is off</h3><p>Your apps are not locked.</p>`;
-          else if (S.mode === 'recording')
-            body = `<h3>Your apps are open</h3><p>Virtue is monitoring your screen while you record.</p>${button('Stop Recording', 'stop')}`;
-          else {
-            body =
-              S.mode === 'code-gap'
-                ? `<h3>Your apps are open until ${time(S.until)}</h3><p>Virtue is not monitoring them. Start a recording to turn monitoring on.</p>`
-                : S.mode === 'crashed'
-                  ? `<h3>Monitoring stopped</h3><p>Your apps will lock at ${time(S.until)}. Start a recording to keep them open.</p>`
-                  : `<h3>Your apps are locked</h3><p>Start a recording to open them. Virtue checks your screen on this iPhone.</p>`;
-            body += button('Start Recording', 'picker', '', 'primary');
-            if (S.message) body += `<p role="alert">${S.message}</p>`;
-            if (codeAllowed() && S.mode !== 'code-gap')
-              body += `<div class="push"></div><p>${
-                left > 0
-                  ? `You can open your apps with a code for ${S.minutes} minutes. Your partners will see this. You have ${left} left today.`
-                  : 'You have used all your codes for today.'
-              }</p>${button('Use a Code', 'code', '', '', left <= 0)}`;
-          }
-          return `${body}<div class="push"></div>${button('App Protection Settings', 'settings')}`;
-        },
-        picker: () => `<div class="push"></div><h3>Share your entire screen with Virtue?</h3>
-          <p>This stands for Apple's own dialog.</p>
-          ${button('Share Screen', 'record', '', 'primary')}${button('Cancel', 'decline')}<div class="push"></div>`,
-        code: () => `<h3>Type this code</h3><p>You can't paste it. Spaces don't matter.</p>
-          <div class="code">${S.code}</div>
-          <input type="text" id="typed" aria-label="Code" autocomplete="off" autocapitalize="off" spellcheck="false">
-          <p>Your apps will open for ${S.minutes} minutes without monitoring. Your partners will see this.</p>
-          <button id="submit" class="primary" data-do="submit" disabled>Open for ${S.minutes} Minutes</button>${button('Cancel', 'unlock')}`,
-        app: () =>
-          `<div class="push"></div><h3>${S.app}</h3><p>${
-            !S.apps.has(S.app)
-              ? 'This app is not protected.'
-              : S.mode === 'recording'
-                ? 'Open. Virtue is monitoring.'
-                : 'Open. Virtue is not monitoring.'
-          }</p><div class="push"></div>`,
+        home: () =>
+          `<div class="layer wall"><div class="scroll"><div class="icons">${[...APPS, 'Maps'].map(appIcon).join('')}</div></div><div class="dock glass">${appIcon('Virtue')}</div></div>`,
+        menu: () => `<div class="nav">${round('back', 'unlock', 'Back')}<h3>Menu</h3></div><div class="scroll">
+          <div class="list"><button class="cell" data-do="settings"><span class="grow">App Protection</span><span class="chev">${icon('chev', 16)}</span></button>
+          ${['Setup Steps', 'Status Details', 'What Virtue Monitors'].map((row) => `<div class="cell still">${row}</div>`).join('')}</div>
+          <p class="foot">The gray rows exist in the app today. They are not part of this dummy.</p></div>`,
+        settings,
+        apps: () =>
+          sheet(
+            settings(),
+            `${sheetHead('Choose Apps', 'settings', round('check', 'saveApps', 'Done', 'done'))}
+            <div class="list">${APPS.map(
+              (a) =>
+                `<label class="cell"><input type="checkbox" data-change="draft" value="${a}" ${S.draft.has(a) ? 'checked' : ''}>${tile(a, 'row')}<span class="grow">${a}</span><span class="pick">${icon('check', 14, 3.4)}</span></label>`,
+            ).join('')}</div>
+            ${S.message ? `<p class="hint error" role="alert">${S.message}</p>` : ''}`,
+            'tall',
+          ),
+        confirm: () =>
+          `<div class="layer" inert>${settings()}</div><div class="veil"><div class="alert glass" role="alertdialog" aria-modal="true"><h3>${S.pending.title}</h3>
+          <p>${S.pending.text.replace(/ (was|were) /g, ' will be ')} Your partners will get an email.</p>
+          <div class="stack">${cta(S.pending.action, 'confirm', S.pending.action === 'Turn Off' ? 'red' : 'main')}${cta('Cancel', 'cancel')}</div></div></div>`,
+        shield: () =>
+          `${fakeApp()}<div class="layer shield">${tile('Virtue')}<h3>${S.app} Is Protected</h3>
+          <p>Open Virtue and start a recording to use this app.</p>
+          <div class="stack">${cta('Open Virtue', 'unlock', 'main')}${cta('Close', 'home')}</div></div>`,
+        unlock: virtueHome,
+        picker: () =>
+          sheet(
+            virtueHome(),
+            `${sheetHead('Screen Recording', 'decline')}<div class="middle"><span class="ring bad mini">${icon('screen', 40, 1.8)}</span>
+            <h3>Share Your Entire Screen?</h3><p>Virtue can see everything on your screen until you stop.</p></div>
+            <div class="stack">${cta('Share Screen', 'record', 'main')}</div>`,
+          ),
+        code: () =>
+          sheet(
+            virtueHome(),
+            `${sheetHead('Use a Code', 'unlock')}<p class="hint">Type this code. You can't paste it, and spaces don't matter.</p>
+            <div class="code">${S.code.slice(0, 19)}<br>${S.code.slice(20)}</div>
+            <input type="text" id="typed" aria-label="Code" placeholder="Code" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <p class="hint">Virtue will not monitor your apps while they are open. Your partners will see this.</p>
+            <button id="submit" class="cta main" data-do="submit" disabled>Open for ${S.minutes} Minutes</button>`,
+            'tall',
+          ),
+        app: fakeApp,
       };
 
       function today() {
@@ -941,6 +1607,12 @@
           return `An email with ${count(S.waiting.length, 'change')} is waiting. It is sent at ${time(S.sendAt)}, or when you leave Virtue.`;
         if (S.role === 'partner')
           return 'You see what the partner sees. Switch to Me to use the phone.';
+        if (S.screen === 'picker')
+          return "This sheet stands for Apple's own picker. iOS decides how it really looks.";
+        if (S.screen === 'apps')
+          return "This sheet stands for Apple's own app picker. iOS decides how it really looks.";
+        if (S.screen === 'app' && S.apps.has(S.app) && ['code-gap', 'crashed'].includes(S.mode))
+          return 'This protected app is open, and Virtue is not monitoring it.';
         if (S.screen === 'code') return 'Type the code on the phone, or let the dummy fill it in.';
         if (S.mode === 'recording')
           return 'A recording is running. Let time pass, then stop it in different ways.';
@@ -952,14 +1624,29 @@
         return 'Open Virtue to unlock the apps, or let the next recording fail.';
       }
 
+      let shownScreen = null;
       function render() {
         const recording = S.mode === 'recording';
-        $('clock').textContent = time(S.now);
-        $('status').innerHTML = recording ? '<span class="rec">Recording</span>' : '';
-        $('banner').innerHTML = S.banner ? button(S.banner, 'unlock', '', 'note') : '';
-        $('screen').className =
-          `screen ${['shield', 'app', 'picker', 'confirm'].includes(S.screen) ? 'center' : ''}`;
+        const isNew = S.screen !== shownScreen;
+        const top = isNew ? 0 : $('screen').querySelector('.scroll')?.scrollTop || 0;
+        const { change: field } = document.activeElement.dataset;
+        const { value } = document.activeElement;
+        $('clock').innerHTML = `<span class="${recording ? 'rec' : ''}">${time(S.now)}</span>`;
+        $('status').innerHTML = STATUS;
+        $('banner').innerHTML = S.banner
+          ? `<button class="note glass" data-do="unlock">${tile('Virtue', 'small')}<span><b>Virtue <i>now</i></b>${S.banner}</span></button>`
+          : '';
+        $('me').classList.toggle('light', S.screen === 'home');
+        $('screen').className = `screen ${isNew ? 'enter' : ''}`;
         $('screen').innerHTML = SCREENS[S.screen]();
+        const scroller = $('screen').querySelector('.scroll');
+        if (scroller) scroller.scrollTop = top;
+        // Redrawing replaces the control in use, so give the new one the keyboard focus.
+        if (field)
+          for (const el of $('screen').querySelectorAll(`[data-change="${field}"]`))
+            if (!['radio', 'checkbox'].includes(el.type) || el.value === value)
+              el.focus({ preventScroll: true });
+        shownScreen = S.screen;
         $('hint').textContent = hint();
         const end = S.now >= DAY_END;
         $('sim').innerHTML =

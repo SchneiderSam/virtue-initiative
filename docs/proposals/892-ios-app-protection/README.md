@@ -41,6 +41,10 @@ coverage overview only. They send no email and don't count as a risk in the repo
 
 ## Decisions so far
 
+- Build the screens from standard SwiftUI components (`List`, `Toggle`, `Picker`, `.alert`, `.sheet`,
+  `NavigationStack`), as most of the app already does, and color them with `VirtueBrand`. iOS then
+  draws them in its current style. The click dummy imitates that look in HTML. Apple's own pickers
+  and the lock screen may look different on a device.
 - Protect selected apps only. "Everything except allowed apps" is left out.
 - One unlock opens all protected apps, because the recording covers the whole screen.
 - Use ScreenCaptureKit, not ReplayKit, so the feature needs iOS 27. Safari monitoring keeps working
