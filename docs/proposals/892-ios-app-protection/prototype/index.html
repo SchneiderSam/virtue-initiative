@@ -1156,7 +1156,7 @@
         background: var(--surface);
         font-size: 13px;
       }
-      #partner .week [aria-pressed='true'] {
+      #partner .week [aria-expanded='true'] {
         border-color: var(--accent);
         box-shadow: inset 0 0 0 1px var(--accent);
         font-weight: 600;
@@ -1192,6 +1192,46 @@
         border: 1.5px dashed #9c9682;
         background: none;
         color: var(--muted);
+      }
+      .titlerow {
+        display: flex;
+        align-items: center;
+      }
+      #partner .report .titlerow .rowtitle {
+        margin: 0;
+      }
+      #partner .info,
+      .phone .info {
+        display: inline-grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        min-height: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--muted);
+      }
+      .phone .head .info {
+        margin: -14px 0;
+        vertical-align: middle;
+      }
+      .explain {
+        margin-bottom: 12px;
+        padding: 12px 14px;
+        border-radius: 4px;
+        background: var(--subtle);
+        font-size: 14px;
+      }
+      .key {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 16px;
+      }
+      .key li {
+        display: flex;
+        align-items: center;
+        gap: 8px;
       }
       .gapcard {
         margin: 12px 0;
@@ -1606,20 +1646,22 @@
         'AP-09': 'A code unlock is not a risk. It shows in the log and the overview only.',
         'AP-10': 'Partners see gaps at a glance, with the time and the reason.',
         'AP-11': 'Pausing ends a recording and locks the apps. Resuming does not open them.',
+        'AP-13':
+          'Status first. Explanations are one tap away, but consequences show before the tap.',
         'AP-12': 'Screenshots are taken at the usual random times while recording.',
       };
       const SCREEN_RULES = {
         home: ['AP-04', 'AP-10'],
-        settings: ['AP-01', 'AP-02', 'AP-03', 'AP-08'],
+        settings: ['AP-01', 'AP-02', 'AP-03', 'AP-08', 'AP-13'],
         confirm: ['AP-08'],
         apps: ['AP-02', 'AP-08'],
         duration: ['AP-07', 'AP-08'],
         menu: ['AP-01'],
         shield: ['AP-04'],
-        unlock: ['AP-03', 'AP-05', 'AP-07', 'AP-11'],
+        unlock: ['AP-03', 'AP-05', 'AP-07', 'AP-11', 'AP-13'],
         pause: ['AP-11'],
         picker: ['AP-05'],
-        code: ['AP-07', 'AP-09'],
+        code: ['AP-07', 'AP-09', 'AP-13'],
         app: ['AP-05', 'AP-06', 'AP-12'],
       };
       // Made-up past days: [start, end, kind] in minutes. Everything else is locked.
@@ -1696,6 +1738,8 @@
         banner: '',
         message: '',
         day: 6,
+        dayOpen: false,
+        info: new Set(),
         period: 'week',
         paused: false,
         exists: false,
@@ -1730,7 +1774,7 @@
         confirm: 'settings',
       };
       const PARTNER_RULES = {
-        report: ['AP-02', 'AP-10'],
+        report: ['AP-02', 'AP-10', 'AP-13'],
         log: ['AP-02', 'AP-09'],
         emails: ['AP-08', 'AP-09'],
       };
@@ -1864,7 +1908,7 @@
 
       const DO = {
         home: () => (S.screen = 'home'),
-        settings: () => ((S.message = ''), (S.screen = 'settings')),
+        settings: () => ((S.banner = ''), (S.message = ''), (S.screen = 'settings')),
         menu: () => (S.screen = 'menu'),
         apps: () => {
           S.draft = { apps: new Set(S.apps), categories: new Set(S.categories) };
@@ -1934,7 +1978,7 @@
           log('A recording started and protected apps were opened.');
         },
         stop: () => stopRecording(true),
-        code: () => (newCode(), (S.screen = 'code')),
+        code: () => (newCode(), (S.banner = ''), (S.screen = 'code')),
         submit: () => {
           S.used += 1;
           setMode('code-gap', S.now + S.minutes);
@@ -1982,7 +2026,14 @@
           $('submit').disabled = false;
           return false;
         },
-        day: (day) => (S.day = Number(day)),
+        day: (day) => {
+          S.dayOpen = !(S.dayOpen && S.day === Number(day));
+          S.day = Number(day);
+        },
+        // Shows or hides an explanation
+        info: (id) => {
+          if (!S.info.delete(id)) S.info.add(id);
+        },
         period: (period) => (S.period = period),
         step: (by) => {
           if (S.period === 'week' || S.day + Number(by) < 0) S.exists = true;
@@ -2060,6 +2111,7 @@
           '<rect x="6.5" y="3" width="11" height="18" rx="2.6"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/>',
         hourglass: '<path d="M7 4h10M7 20h10M8 4c0 5 8 6 8 8s-8 3-8 8M16 4c0 5-8 6-8 8s8 3 8 8"/>',
         dash: '<path d="M7 12h10"/>',
+        info: '<circle cx="12" cy="12" r="9"/><path d="M12 11.5v5M12 7.6v.1"/>',
         pause: '<path d="M8.5 5v14M15.5 5v14"/>',
         report: '<path d="M5 3h10l4 4v14H5zM9 17v-3M12 17v-6M15 17v-4"/>',
         // Neutral drawings, not the apps' logos.
@@ -2086,6 +2138,8 @@
       };
       const round = (name, action, label, cls = 'glass') =>
         `<button class="round ${cls}" data-do="${action}" aria-label="${label}">${icon(name)}</button>`;
+      const info = (id, label) =>
+        `<button class="info" data-do="info" data-arg="${id}" aria-expanded="${S.info.has(id)}" aria-label="${label}">${icon('info', 18, 2)}</button>`;
       const cta = (label, action, cls = '', off = false) =>
         button(label, action, '', `cta ${cls}`, off);
       const appIcon = (app) =>
@@ -2102,29 +2156,19 @@
         const left = S.limit - S.used;
         const until = S.until === null ? '' : time(S.until);
         const [kind, symbol, text] = {
-          off: ['none', 'off', 'Off. Your apps are not locked.'],
-          recording: ['good', 'screen', 'Your apps are open and monitored.'],
-          'code-gap': ['warn', 'unlock', `Open until ${until}, without monitoring.`],
-          crashed: ['bad', 'alert', `Recording stopped. Your apps lock at ${until}.`],
-          locked: [
-            'none',
-            'lock',
-            S.paused
-              ? 'Your apps are locked. Resume monitoring to record.'
-              : 'Your apps are locked.',
-          ],
+          off: ['none', 'off', 'Off'],
+          recording: ['good', 'screen', 'Open and monitored'],
+          'code-gap': ['warn', 'unlock', `Open until ${until}`],
+          crashed: ['bad', 'alert', `Recording stopped, locks at ${until}`],
+          locked: ['none', 'lock', S.paused ? 'Locked, resume monitoring to record' : 'Locked'],
         }[S.mode];
         const canRecord = !S.paused && !['off', 'recording'].includes(S.mode);
         const offerCode = ['locked', 'crashed'].includes(S.mode) && codeAllowed();
-        const codeText =
-          left > 0
-            ? `A code opens your apps for ${count(S.minutes, 'minute')}. Your partners will see this. You have ${left} left today.`
-            : 'You have used all your codes for today.';
         const buttons =
           (S.message ? `<p class="error" role="alert">${S.message}</p>` : '') +
           (canRecord ? cta('Start Recording', 'picker', 'main') : '') +
           (S.mode === 'recording' ? cta('Stop Recording', 'stop', 'red') : '') +
-          (offerCode ? cta('Use a Code', 'code', '', left <= 0) + `<p>${codeText}</p>` : '');
+          (offerCode ? cta('Use a Code', 'code', '', left <= 0) + `<p>${left} left today</p>` : '');
         return `<div class="protection isnew"><div class="list">
           <button class="cell" data-do="settings"><span class="ring tiny ${kind}">${icon(symbol, 17, 2.6)}</span><span class="grow">App Protection<small>${text}</small></span><span class="chev">${icon('chev', 16)}</span></button>
           ${buttons ? `<div class="stack">${buttons}</div>` : ''}</div></div>`;
@@ -2153,6 +2197,7 @@
 
       function settings() {
         const on = S.mode !== 'off';
+        const about = 'Protected apps stay locked unless Virtue is monitoring your screen.';
         const picker = (name, label, values, current, unit) =>
           `<label class="cell"><span class="grow">${label}</span><span class="value"><select data-change="${name}">${values
             .map(
@@ -2161,7 +2206,7 @@
             .join('')}</select>${icon('updown', 16)}</span></label>`;
         const levels = RANK.map(
           (l) =>
-            `<label class="cell"><input type="radio" name="level" data-change="level" value="${l}" ${S.level === l ? 'checked' : ''}><span class="grow">${LEVELS[l][0]}<small>${LEVELS[l][1]}</small></span><span class="tick">${icon('check', 20, 2.8)}</span></label>`,
+            `<label class="cell"><input type="radio" name="level" data-change="level" value="${l}" ${S.level === l ? 'checked' : ''}><span class="grow">${LEVELS[l][0]}${S.level === l || S.info.has('levels') ? `<small>${LEVELS[l][1]}</small>` : ''}</span><span class="tick">${icon('check', 20, 2.8)}</span></label>`,
         ).join('');
         const code =
           S.level === 'strict'
@@ -2169,12 +2214,13 @@
             : `<div class="head">Code</div><div class="list"><button class="cell" data-do="duration"><span class="grow">Opens Apps For</span><span class="value">${S.minutes} min<span class="chev">${icon('chev', 16)}</span></span></button>${picker('limit', 'Codes per Day', [1, 2, 3, 4, 5], S.limit, '')}</div>`;
         return `<div class="nav">${round('back', 'unlock', 'Back')}<h3 class="isnew">App Protection</h3></div><div class="scroll">
           <div class="list"><label class="cell"><span class="grow">App Protection</span><input type="checkbox" role="switch" data-change="power" ${on ? 'checked' : ''}></label></div>
-          <p class="foot">Protected apps stay locked unless Virtue is monitoring your screen.</p>
+          ${on ? '' : `<p class="foot">${about}</p>`}
+          ${S.mode === 'code-gap' ? `<p class="foot">Your apps are open without monitoring until ${time(S.until)}.</p>` : ''}
           ${
             on
               ? `<div class="head">Apps</div><div class="list"><button class="cell" data-do="apps"><span class="grow">Protected Apps</span><span class="value">${amount(S.apps.size, S.categories.size)}<span class="chev">${icon('chev', 16)}</span></span></button></div>
-                <div class="head">Level</div><div class="list" role="radiogroup" aria-label="Level">${levels}</div>${code}
-                <p class="foot">Your partners get an email when you loosen protection.</p>`
+                <div class="head">Level ${info('levels', 'About the levels')}</div><div class="list" role="radiogroup" aria-label="Level">${levels}</div>
+                ${S.info.has('levels') ? `<p class="foot">${about} Your partners get an email when you loosen protection.</p>` : ''}${code}`
               : ''
           }</div>`;
       }
@@ -2222,7 +2268,7 @@
             settings(),
             `${sheetHead('Choose Apps', 'settings', round('check', 'saveApps', 'Done', 'done'))}
             ${Object.entries(CATEGORIES).map(categoryList).join('')}
-            <p class="foot">A category also locks apps from it that you install later.</p>
+            ${S.draft.categories.size ? '<p class="foot">A category also locks apps from it that you install later.</p>' : ''}
             ${S.message ? `<p class="hint error" role="alert">${S.message}</p>` : ''}`,
             'tall',
           ),
@@ -2254,10 +2300,10 @@
         code: () =>
           sheet(
             virtueHome(),
-            `${sheetHead('Use a Code', 'unlock')}<p class="hint">Type this code. You can't paste it, and spaces don't matter.</p>
+            `${sheetHead('Use a Code', 'unlock')}<p class="hint">Type this code. Pasting doesn't work.</p>
             <div class="code">${S.code.slice(0, 19)}<br>${S.code.slice(20)}</div>
             <input type="text" id="typed" aria-label="Code" placeholder="Code" autocomplete="off" autocapitalize="off" spellcheck="false">
-            <p class="hint">Virtue will not monitor your apps while they are open. Your partners will see this.</p>
+            <p class="hint">Your apps open without monitoring. Your partners will see this. You have ${count(S.limit - S.used, 'code')} left today.</p>
             <button id="submit" class="cta main" data-do="submit" disabled>Open for ${count(S.minutes, 'Minute')}</button>`,
             'tall',
           ),
@@ -2299,19 +2345,18 @@
       const total = (segs) => segs.reduce((sum, [from, to]) => sum + to - from, 0);
 
       // The new section of the report (AP-10)
-      function gapSection(days, when) {
+      function gapSection(days) {
         const week = S.period === 'week';
         const only = (segs, kinds) => segs.filter(([, , kind]) => kinds.includes(kind));
         const shown = week ? days.flat() : days[S.day];
         const gaps = only(shown, GAPS);
-        const missing = total(only(shown, ['nodata']));
         const mark = (kind) => `<span class="mark ${kind}">${icon(MARK[kind], 15, 2.6)}</span>`;
         const tiles = days.map((segs, i) => {
           const kind = ORDER.find((k) => segs.some((seg) => seg[2] === k)) || 'fine';
           const sum = total(only(segs, GAPS));
           const name = i === 6 ? 'Today' : DATES[i].slice(0, 3);
           const label = sum ? `${length(sum)} of gaps` : KIND[kind] || 'No gaps';
-          return `<button data-do="day" data-arg="${i}" aria-pressed="${S.day === i}" aria-label="${name}: ${label}">${name}${mark(kind)}<small>${sum ? length(sum) : ''}</small></button>`;
+          return `<button data-do="day" data-arg="${i}" aria-expanded="${S.dayOpen && S.day === i}" aria-label="${name}: ${label}">${name}${mark(kind)}<small>${sum ? length(sum) : ''}</small></button>`;
         });
         const rows = only(days[S.day], ORDER).map(
           ([from, to, kind]) =>
@@ -2319,15 +2364,19 @@
         );
         const recorded = total(only(days[S.day], ['recording']));
         const rest = `<div class="gaprow">${mark('fine')}<span><b>${rows.length ? 'Rest of the day' : 'No gaps'}</b><span class="meta">${recorded ? `Recorded for ${length(recorded)}, otherwise locked` : 'Protected apps were locked'}</span></span></div>`;
-        const sentence = gaps.length
-          ? `There ${gaps.length === 1 ? 'was' : 'were'} ${count(gaps.length, 'gap')} ${when}, ${length(total(gaps))} in total.`
-          : `There were no gaps ${when}.`;
+        const off = S.mode === 'off' && (week || S.day === 6);
+        const summary = [
+          off ? 'Off now' : '',
+          gaps.length ? `${count(gaps.length, 'gap')} · ${length(total(gaps))}` : 'No gaps',
+        ];
+        const detail = rows.join('') + (S.mode === 'off' && S.day === 6 ? '' : rest);
+        const key = ORDER.map((kind) => `<li>${mark(kind)}${KIND[kind]}</li>`).join('');
         return `<section class="isnew" id="gaps">
-          <h3 class="rowtitle">App protection <span>${gaps.length}</span></h3>
-          <p>${sentence}${missing ? ` There was also ${length(missing)} without data.` : ''}</p>
+          <div class="titlerow"><h3 class="rowtitle">App protection</h3>${info('gaps', 'About app protection')}</div>
+          ${S.info.has('gaps') ? `<div class="explain"><p>Sam protects ${amount(S.apps.size, S.categories.size)}. A gap means Virtue was not monitoring them. It does not mean that something happened. Other apps are monitored only while a recording runs.</p><ul class="key">${key}</ul></div>` : ''}
+          <p class="lede">${summary.filter(Boolean).join(' · ')}</p>
           ${week ? `<div class="week">${tiles.join('')}</div>` : ''}
-          <div class="gapcard">${week ? `<b style="display: block">${DATES[S.day]}</b>` : ''}${rows.join('')}${S.mode === 'off' && S.day === 6 ? '' : rest}</div>
-          <p class="small">${S.mode === 'off' ? 'App protection is off now.' : `Sam protects ${amount(S.apps.size, S.categories.size)}.`} A gap means Virtue was not monitoring these apps. It does not mean that something happened.</p>
+          ${week && !S.dayOpen ? '' : `<div class="gapcard">${week ? `<b style="display: block">${DATES[S.day]}</b>` : ''}${detail}</div>`}
         </section>`;
       }
 
@@ -2390,7 +2439,7 @@
               ),
             )}
             ${flagged ? '' : `<div class="clear"><p>Nothing concerning was flagged ${when}. 64 screenshots were captured, and none of them looked risky.</p><p style="margin-top: 8px">Consider sending Sam a note of encouragement.</p></div>`}
-            ${gapSection(days, when)}
+            ${gapSection(days)}
             ${flagged ? "<p class=\"closing\">If any of this activity looks questionable, reach out to Sam and talk with them about it. Remember, the goal isn't to cause shame. It's to build them up and encourage them to avoid the things they've said they don't want to do.</p>" : ''}
             <p>${button('See every log in the Logs tab.', 'view', 'log', 'link')}</p>
           </article>`;
@@ -2485,8 +2534,8 @@
           .join('');
 
         $('report').innerHTML = report();
-        if (action && !me)
-          $('partner')
+        if (action)
+          $(me ? 'screen' : 'partner')
             .querySelector(`[data-do="${action}"][data-arg="${arg}"]`)
             ?.focus({ preventScroll: true });
         const list = (changes) => changes.map((text) => `<br>${text}`).join('');

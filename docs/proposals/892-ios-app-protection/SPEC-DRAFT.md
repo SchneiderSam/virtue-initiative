@@ -151,16 +151,18 @@ for their own devices.
 - In the weekly report it MUST show one tile per day, for each device, with a symbol and the total
   length of that day's gaps. If a day had several kinds of gaps, the symbol MUST show the most serious
   one: protection off, then unmonitored after a failure, then opened with a code.
-- Below the tiles, and in the daily report, it MUST list every gap of the chosen day with its time,
-  length and reason, and how long was recorded.
+- Choosing a tile MUST open that day's details below the tiles, and choosing it again MUST close them.
+  They MUST start closed. The daily report MUST show the details of its day right away.
+- The details MUST list every gap with its time, length and reason, and how long was recorded.
 - Kinds of gaps MUST NOT differ by color alone.
 - The section MUST be fully usable on a phone as well as on a computer. On a narrow screen nothing may
   be cut off or need sideways scrolling, and choosing a day MUST work by touch. No information may be
   available only on hover.
-- "No data" MUST be counted separately from gaps, because the phone may only have been off.
+- "No data" MUST NOT count as a gap, because the phone may only have been off. Its tile MUST have its
+  own symbol, and the details MUST give its time and length.
 - The wording MUST NOT suggest that a gap means something happened.
-- It MUST say that it covers protected apps only. Other apps are monitored only while a recording
-  runs.
+- An info button next to the title MUST explain what a gap means and does not mean, what the symbols
+  mean, how many apps are protected, and that other apps are monitored only while a recording runs.
 - It MUST be worked out in the browser after decryption (WEB-016).
 
 ## AP-11 Pausing, signing out and removing Virtue
@@ -179,6 +181,18 @@ for their own devices.
 - The app and the Safari extension MUST NOT both take screenshots at the same time. The recording
   MUST win. When it ends, the extension MUST take over again.
 - Both MUST keep using one shared state file with its lock (CORE-016).
+
+## AP-13 Short texts
+
+- Each screen MUST show the status and the actions first, in a few words. The same information MUST NOT
+  be repeated on one screen.
+- Explanations MAY be behind an info button, at most one tap away. It MUST work by touch, keyboard and
+  screen reader, and not only on hover.
+- What an action causes MUST be visible before the person takes it. This covers that partners will see
+  a code unlock, that partners will get an email when protection is loosened, and that pausing locks
+  the apps.
+- A hint that applies only in some cases, such as the one about categories, MUST show only then.
+- Existing texts in the apps MUST stay as they are, unless this feature makes them wrong.
 
 ## Open questions
 
