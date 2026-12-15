@@ -55,8 +55,15 @@ available. The code MUST stop being available when the next recording starts.
 
 ## AP-04 Locked by default
 
-- The app's Home MUST keep its monitoring status and buttons as they are. App protection MUST appear
-  there as one separate card below them, with its state, the ways to unlock, and a link to its settings.
+- The app's Home MUST show, in this order: one status for the whole app, the apps with the ways to
+  unlock them, Safari as one row, and the existing buttons. Both rows MUST say their own state in a few
+  words and lead to their details.
+- The status MUST keep today's headlines and their order (CLIENT-006). While protected apps are open
+  without monitoring, it MUST say "Apps not monitored" and until when, instead of "Monitoring active".
+- When Safari monitoring has a problem, the status MUST say so as it does today, and the Safari row MUST
+  show the cause.
+- Home MUST have one prominent button. It is the recording while one can be started, and the existing
+  one otherwise, such as when protection is off or iOS is older than 27.
 - While protection is on, protected apps MUST be locked unless a temporary unlock is running.
 - The lock screen MUST say why the app is locked and how to unlock it.
 - When Virtue can't tell whether monitoring works, protected apps MUST be locked.
@@ -209,7 +216,7 @@ for their own devices.
   a code unlock, that partners will get an email when protection is loosened, and that pausing locks
   the apps.
 - A hint that applies only in some cases, such as the one about categories, MUST show only then.
-- Existing texts in the apps MUST stay as they are, unless this feature makes them wrong.
+- Except on Home (AP-04), existing texts MUST stay as they are, unless this feature makes them wrong.
 
 ## Open questions
 

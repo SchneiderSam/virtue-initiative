@@ -670,6 +670,12 @@
         font-size: 13px;
         text-align: center;
       }
+      .scroll > .actions {
+        margin-top: 20px;
+      }
+      .phone .still-cell {
+        cursor: default;
+      }
       .phone .danger {
         color: var(--bad);
       }
@@ -939,12 +945,18 @@
       .isnew {
         position: relative;
       }
-      .shownew .isnew {
+      .ismoved {
+        position: relative;
+      }
+      .shownew :is(.isnew, .ismoved) {
         outline: 2px dashed #a67f3d;
         outline-offset: 4px;
       }
-      .shownew .isnew::after {
-        content: 'New';
+      .shownew .ismoved::after {
+        --tag: 'Moved';
+      }
+      .shownew :is(.isnew, .ismoved)::after {
+        content: var(--tag, 'New');
         position: absolute;
         top: -14px;
         right: 4px;
@@ -1625,6 +1637,7 @@
       const ROW = 44;
       const COLLECT = 5;
       const VIRTUE = [
+        'safari',
         'menu',
         'apps',
         'duration',
@@ -1665,6 +1678,7 @@
         duration: ['AP-07', 'AP-08'],
         codeLength: ['AP-07', 'AP-08'],
         menu: ['AP-01'],
+        safari: ['AP-04'],
         shield: ['AP-04'],
         unlock: ['AP-03', 'AP-05', 'AP-07', 'AP-11', 'AP-13'],
         pause: ['AP-11'],
@@ -1754,6 +1768,7 @@
         info: new Set(),
         period: 'week',
         paused: false,
+        safariFails: false,
         exists: false,
         log: [],
         waiting: [],
@@ -1782,6 +1797,7 @@
         picker: 'unlock',
         pause: 'unlock',
         menu: 'unlock',
+        safari: 'unlock',
         apps: 'settings',
         duration: 'settings',
         codeLength: 'settings',
@@ -1815,6 +1831,9 @@
           advance(20);
           DO.crash();
           advance(5);
+        },
+        'Safari screenshots fail': () => {
+          S.safariFails = true;
         },
         'Protection was turned off': () => {
           DO.power();
@@ -1925,6 +1944,7 @@
 
       const DO = {
         home: () => (S.screen = 'home'),
+        safari: () => (S.screen = 'safari'),
         settings: () => ((S.banner = ''), (S.message = ''), (S.screen = 'settings')),
         menu: () => (S.screen = 'menu'),
         apps: (target) => {
@@ -2164,6 +2184,7 @@
         hourglass: '<path d="M7 4h10M7 20h10M8 4c0 5 8 6 8 8s-8 3-8 8M16 4c0 5-8 6-8 8s8 3 8 8"/>',
         dash: '<path d="M7 12h10"/>',
         info: '<circle cx="12" cy="12" r="9"/><path d="M12 11.5v5M12 7.6v.1"/>',
+        safari: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
         pause: '<path d="M8.5 5v14M15.5 5v14"/>',
         report: '<path d="M5 3h10l4 4v14H5zM9 17v-3M12 17v-6M15 17v-4"/>',
         // Neutral drawings, not the apps' logos.
@@ -2203,7 +2224,12 @@
       const fakeApp = () =>
         `<div class="layer fake"><h3>${S.app}</h3>${`<div class="post"><div class="${S.app}"></div><i></i><i></i></div>`.repeat(3)}</div>`;
 
-      // What this proposal adds to Home. Everything else there is the app as it is today.
+      const dot = (kind, symbol) =>
+        `<span class="ring tiny ${kind}">${icon(symbol, 17, 2.4)}</span>`;
+      const safariText = () =>
+        S.paused ? 'Paused' : S.safariFails ? 'Screenshots failed' : 'Active, 2 minutes ago';
+
+      // What this proposal adds to Home
       function protection() {
         const left = S.limit - S.used;
         const until = S.until === null ? '' : time(S.until);
@@ -2227,30 +2253,53 @@
           (S.mode === 'recording' ? cta('Stop Recording', 'stop', 'red') : '') +
           (offerCode ? cta('Use a Code', 'code', '', left <= 0) + `<p>${left} left today</p>` : '');
         return `<div class="protection isnew"><div class="list">
-          <button class="cell" data-do="settings"><span class="ring tiny ${kind}">${icon(symbol, 17, 2.6)}</span><span class="grow">App Protection<small>${text}</small></span><span class="chev">${icon('chev', 16)}</span></button>
+          <button class="cell" data-do="settings">${dot(kind, symbol)}<span class="grow">Apps<small>${text}</small></span><span class="chev">${icon('chev', 16)}</span></button>
           ${buttons ? `<div class="stack">${buttons}</div>` : ''}</div></div>`;
       }
 
-      // After HomeView and StatusFocus in client/ios/app/Sources/VirtueIOSApp.swift
+      // The existing Home (HomeView and StatusFocus in client/ios/app/Sources/VirtueIOSApp.swift),
+      // reordered: one status for everything, then the apps, then Safari.
       function virtueHome() {
         const link = (label) => button(label, 'existing', '', 'textlink');
+        const [kind, symbol, title, text] = S.paused
+          ? [
+              'warn',
+              'pause',
+              'Monitoring paused',
+              'Monitoring is stopped on this device until you resume it.',
+            ]
+          : S.safariFails
+            ? ['bad', 'alert', 'Monitoring needs attention', 'Recent screenshot captures failed.']
+            : ['code-gap', 'crashed'].includes(S.mode)
+              ? ['warn', 'alert', 'Apps not monitored', `Until ${time(S.until)}`]
+              : ['good', 'check', 'Monitoring active', '2 partners'];
+        // One main button: the recording if there is one to start or stop, otherwise today's.
+        const recordable = size(S.unlockable) > 0 && S.mode !== 'off';
         return `<div class="scroll">
           <div class="brand">${logo(28)}Virtue Initiative${round('menu', 'menu', 'Menu', '')}</div>
           <div class="focus">
-            <div class="ring ${S.paused ? 'warn' : 'good'}">${icon(S.paused ? 'pause' : 'check', 50, 2.6)}</div>
-            <h3>Monitoring ${S.paused ? 'paused' : 'active'}</h3>
-            <p>${S.paused ? 'Monitoring is stopped on this device until you resume it.' : 'Virtue is watching Safari. Safari last reported 2 minutes ago.'}</p>
-            <div class="stack">${
-              S.paused
-                ? cta('Resume Monitoring', 'resume', 'main')
-                : cta('Add More Partners', 'existing', 'main') +
-                  cta('Pause Monitoring', 'pause') +
-                  link('Check Extension')
-            }</div>
+            <div class="ring ${kind}">${icon(symbol, 50, 2.6)}</div>
+            <h3>${title}</h3>
+            <p>${text}</p>
+            ${S.paused ? `<div class="stack">${cta('Resume Monitoring', 'resume', 'main')}</div>` : ''}
           </div>
           ${protection()}
+          <div class="protection ismoved"><div class="list">
+            <button class="cell" data-do="safari">${dot(S.paused ? 'none' : S.safariFails ? 'bad' : 'good', 'safari')}<span class="grow">Safari<small>${safariText()}</small></span><span class="chev">${icon('chev', 16)}</span></button></div></div>
+          ${
+            S.paused
+              ? ''
+              : `<div class="stack actions ismoved">${cta('Add More Partners', 'existing', recordable ? '' : 'main')}${S.safariFails ? cta('Report an Issue', 'existing') : ''}${cta('Pause Monitoring', 'pause')}</div>`
+          }
           <div class="legal">${link('Privacy Policy')}${link('Terms of Use')}</div></div>`;
       }
+
+      // Holds what Home says about Safari today
+      const safariScreen = () =>
+        `<div class="nav">${round('back', 'unlock', 'Back')}<h3 class="ismoved">Safari</h3></div><div class="scroll">
+          <div class="list" style="margin-top: 8px"><div class="cell still-cell"><span class="grow">Status</span><span class="value">${S.paused ? 'Paused' : S.safariFails ? 'Screenshots failed' : 'Active'}</span></div>
+          <div class="cell still-cell"><span class="grow">Last Report</span><span class="value">2 minutes ago</span></div></div>
+          <div class="list" style="margin-top: 26px"><button class="cell" data-do="existing"><span class="grow">Check Extension</span><span class="chev">${icon('chev', 16)}</span></button></div></div>`;
 
       function settings() {
         const on = S.mode !== 'off';
@@ -2357,6 +2406,7 @@
           <p>${isAlways(S.app) ? 'You chose to keep this app locked.' : 'Open Virtue and start a recording to use this app.'}</p>
           <div class="stack">${isAlways(S.app) ? cta('Close', 'home', 'main') : cta('Open Virtue', 'unlock', 'main') + cta('Close', 'home')}</div></div>`,
         unlock: virtueHome,
+        safari: safariScreen,
         picker: () =>
           sheet(
             virtueHome(),
