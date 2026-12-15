@@ -14,7 +14,7 @@ open without monitoring.
 | This page                           | Why, what must be proven first, and in what order to build it. |
 
 The bar at the top of the click dummy switches between the person's iPhone (Me) and what their
-partner sees (Partner). Both show the same simulated day. Each view lists the draft rules it shows. If the two disagree, the draft spec
+partner sees (Partner), on an iPhone or a computer. Both show the same simulated day. Each view lists the draft rules it shows. If the two disagree, the draft spec
 wins.
 
 ## Why
@@ -45,6 +45,8 @@ coverage overview only. They send no email and don't count as a risk in the repo
   `NavigationStack`), as most of the app already does, and color them with `VirtueBrand`. iOS then
   draws them in its current style. The click dummy imitates that look in HTML. Apple's own pickers
   and the lock screen may look different on a device.
+- Partners use the existing web app, also on their phone, so they need no new app. The coverage
+  overview is designed for a narrow screen first.
 - Protect selected apps only: single apps such as Instagram, whole categories such as Social, or
   both. [Apple's picker](https://developer.apple.com/documentation/familycontrols/familyactivitypicker)
   offers both. "Everything except allowed apps" is left out.

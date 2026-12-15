@@ -943,7 +943,7 @@
         background: var(--warning);
       }
       .crashed {
-        background: var(--danger);
+        background: repeating-linear-gradient(-45deg, var(--danger) 0 4px, #f0b4ac 4px 6px);
       }
       .off {
         background: repeating-linear-gradient(45deg, var(--text) 0 3px, var(--subtle) 3px 7px);
@@ -988,6 +988,150 @@
         background: rgba(156, 107, 46, 0.14);
         color: #7a5120;
       }
+      /* The partner's iPhone: the web app in Safari, and Mail. The wide layout hides the phone parts. */
+      #partner:not(.phone) > :not(.web),
+      #partner:not(.phone) .webmenu {
+        display: none;
+      }
+      #partner.phone .web {
+        position: absolute;
+        inset: 0;
+        overflow: auto;
+        scrollbar-width: none;
+        padding: 54px 0 96px;
+        border: 0;
+        border-radius: 0;
+        overscroll-behavior: contain;
+      }
+      #partner.phone .bar {
+        background: var(--surface);
+      }
+      #partner.phone .webhead {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 8px;
+        background: var(--surface);
+      }
+      #partner.phone .webhead span {
+        display: none;
+      }
+      .phone .webmenu {
+        display: grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+      }
+      #partner.phone .webbody {
+        display: flex;
+        flex-direction: column;
+        padding: 16px;
+        font-size: 16px;
+      }
+      #partner.phone .webbody > * {
+        flex: none;
+      }
+      #partner.phone .webbody p {
+        margin: 6px 0;
+      }
+      #partner.phone .day {
+        grid-template-columns: 1fr auto;
+        gap: 4px 10px;
+        min-height: 52px;
+        padding: 5px 8px;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        font-size: 15px;
+      }
+      #partner.phone .day[aria-pressed='true'] {
+        border-color: var(--border);
+      }
+      #partner.phone .day .track {
+        grid-area: 2 / 1 / auto / span 2;
+        height: 18px;
+      }
+      #partner.phone .track .seg:not(.locked, .recording) {
+        height: 18px;
+      }
+      #partner.phone .axis {
+        margin: 2px 9px 8px;
+      }
+      /* The gaps of the chosen day come before the legend, so a tap shows them without much scrolling. */
+      #partner.phone .legend {
+        order: 1;
+        margin-top: 16px;
+        font-size: 14px;
+      }
+      #partner.phone .webbody .muted {
+        order: 2;
+        font-size: 14px;
+      }
+      .safari {
+        position: absolute;
+        inset: auto 20px 26px;
+        z-index: 3;
+        display: grid;
+        place-items: center;
+        height: 48px;
+        border-radius: 24px;
+        font-size: 15px;
+      }
+      .drawer {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        background: rgba(27, 26, 22, 0.4);
+      }
+      .drawer nav {
+        width: 272px;
+        height: 100%;
+        padding: 58px 12px 0;
+        background: var(--surface);
+      }
+      .phone .drawer nav button {
+        display: block;
+        width: 100%;
+        min-height: 44px;
+        padding: 0 12px;
+        border-radius: 4px;
+        text-align: left;
+      }
+      .phone .drawer nav [aria-current='page'] {
+        background: var(--subtle);
+        font-weight: 600;
+      }
+      .phone .drawer nav .webmenu {
+        display: grid;
+        width: 44px;
+        padding: 0;
+      }
+      /* Mail is an Apple app, so it uses the system font and no web header. */
+      #partner.mail .webhead,
+      #partner.mail .safari {
+        display: none;
+      }
+      #partner.mail .webbody h2 {
+        margin: 12px 0 4px;
+        font-family: inherit;
+        font-size: 32px;
+      }
+      #partner.mail .entry {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2px;
+        padding: 12px 0;
+      }
+      #partner.mail .entry::before {
+        content: 'Virtue';
+        font-weight: 600;
+      }
+      #partner.mail .entry time {
+        position: absolute;
+        right: 16px;
+        font-size: 15px;
+      }
       @media (max-width: 800px) {
         main {
           grid-template-columns: minmax(0, 1fr);
@@ -999,6 +1143,7 @@
     <header class="proto">
       <h1>App protection: click dummy</h1>
       <div class="group" role="group" aria-label="Perspective" id="roles"></div>
+      <div class="group" role="group" aria-label="Device" id="devices"></div>
       <div class="group" role="group" aria-label="View" id="views"></div>
       <select id="situation" aria-label="Jump to a situation"></select>
       <div class="group end">
@@ -1016,29 +1161,40 @@
           <div class="screen" id="screen"></div>
           <button class="indicator" data-do="home" aria-label="Go to the Home Screen"></button>
         </div>
-        <div class="web" id="partner">
-          <div class="webhead">Virtue <span>Signed in as Alex, partner of Sam</span></div>
-          <div class="webbody" data-view="report">
-            <h2>Sam's report</h2>
-            <p id="summary"></p>
-            <div id="days"></div>
-            <div class="axis"><span>0:00</span><span>12:00</span><span>24:00</span></div>
-            <div class="legend" id="legend"></div>
-            <h3 id="gapTitle" style="margin-top: 16px"></h3>
-            <ul id="gaps"></ul>
-            <p class="muted">
-              This overview covers protected apps only. A gap means Virtue was not monitoring them.
-              It does not mean that something happened.
-            </p>
+        <div id="partner">
+          <div class="bar" aria-hidden="true">
+            <span id="partnerClock"></span><span id="partnerStatus"></span>
           </div>
-          <div class="webbody" data-view="log">
-            <h2>Sam's log for today</h2>
-            <ul id="log"></ul>
+          <div class="web" id="web">
+            <div class="webhead">
+              <button class="webmenu" data-do="drawer" aria-label="Open menu" id="openMenu"></button
+              >The Virtue Initiative <span>Signed in as Alex, partner of Sam</span>
+            </div>
+            <div class="webbody" data-view="report">
+              <h2>Sam's report</h2>
+              <p id="summary"></p>
+              <div id="days"></div>
+              <div class="axis"><span>0:00</span><span>12:00</span><span>24:00</span></div>
+              <div class="legend" id="legend"></div>
+              <h3 id="gapTitle" style="margin-top: 16px"></h3>
+              <ul id="gaps"></ul>
+              <p class="muted">
+                This overview covers protected apps only. A gap means Virtue was not monitoring
+                them. It does not mean that something happened.
+              </p>
+            </div>
+            <div class="webbody" data-view="log">
+              <h2>Sam's log for today</h2>
+              <ul id="log"></ul>
+            </div>
+            <div class="webbody" data-view="emails">
+              <h2 id="mailTitle"></h2>
+              <ul id="mails"></ul>
+            </div>
           </div>
-          <div class="webbody" data-view="emails">
-            <h2>Emails Alex received</h2>
-            <ul id="mails"></ul>
-          </div>
+          <div class="safari glass" aria-hidden="true">app.virtueinitiative.org</div>
+          <div id="drawer"></div>
+          <span class="indicator" aria-hidden="true"></span>
         </div>
       </div>
       <aside>
@@ -1159,6 +1315,8 @@
       const initial = () => ({
         role: 'me',
         view: 'report',
+        device: 'phone',
+        drawer: false,
         seen: 0,
         now: 600,
         mode: 'locked',
@@ -1188,7 +1346,8 @@
         expanded: new Set(),
       });
       const S = initial();
-      const reset = () => Object.assign(S, initial(), { role: S.role, view: S.view });
+      const reset = () =>
+        Object.assign(S, initial(), { role: S.role, view: S.view, device: S.device });
 
       const VIEWS = {
         me: {
@@ -1447,9 +1606,16 @@
         },
         day: (day) => (S.day = Number(day)),
         role: (role) => (S.role = role),
+        device: (device) => Object.assign(S, { device, drawer: false }),
+        drawer: () => {
+          S.drawer = !S.drawer;
+        },
         view: (view) => {
-          if (S.role === 'partner') S.view = view;
-          else if (view === 'shield') DO.open(APPS.find(isProtected));
+          if (S.role === 'partner') {
+            S.view = view;
+            S.drawer = false;
+            $('web').scrollTop = 0;
+          } else if (view === 'shield') DO.open(APPS.find(isProtected));
           else DO[view]();
         },
         reset,
@@ -1683,7 +1849,9 @@
         if (S.waiting.length)
           return `An email with ${count(S.waiting.length, 'change')} is waiting. It is sent at ${time(S.sendAt)}, or when you leave Virtue.`;
         if (S.role === 'partner')
-          return 'You see what the partner sees. Switch to Me to use the phone.';
+          return S.device === 'phone'
+            ? "This is the partner's own iPhone, with the Virtue website in Safari and the emails in Mail. Switch to Me to use the other phone."
+            : 'This is the same website on a computer. Switch to Me to use the phone.';
         if (S.screen === 'picker')
           return "This sheet stands for Apple's own picker. iOS decides how it really looks.";
         if (S.screen === 'apps')
@@ -1755,9 +1923,33 @@
           .join('');
         $('me').hidden = !me;
         $('partner').hidden = me;
+        $('devices').hidden = me;
+        $('devices').innerHTML =
+          chip('device', 'phone', 'iPhone', S.device === 'phone') +
+          chip('device', 'computer', 'Computer', S.device === 'computer');
+        const onPhone = S.device === 'phone';
+        const mail = onPhone && S.view === 'emails';
+        $('partner').className = `${onPhone ? 'phone' : ''} ${mail ? 'mail' : ''}`;
+        $('partnerClock').textContent = time(S.now);
+        $('partnerStatus').innerHTML = STATUS;
+        $('openMenu').innerHTML = icon('menu');
+        $('mailTitle').textContent = mail ? 'Inbox' : 'Emails Alex received';
+        const open = onPhone && S.drawer;
+        $('web').inert = open;
+        $('drawer').innerHTML = open
+          ? `<div class="drawer"><nav aria-label="Virtue"><button class="webmenu" data-do="drawer" aria-label="Close menu">${icon('close')}</button>${[
+              ['report', 'Reports'],
+              ['log', 'Logs'],
+            ]
+              .map(
+                ([id, label]) =>
+                  `<button data-do="view" data-arg="${id}" ${S.view === id ? 'aria-current="page"' : ''}>${label}</button>`,
+              )
+              .join('')}</nav></div>`
+          : '';
         for (const el of document.querySelectorAll('[data-view]'))
           el.hidden = el.dataset.view !== S.view;
-        history.replaceState(null, '', `#${S.role}/${view}`);
+        history.replaceState(null, '', `#${S.role}/${view}${me || onPhone ? '' : '/computer'}`);
         $('rules').innerHTML = (me ? SCREEN_RULES[S.screen] : PARTNER_RULES[S.view])
           .map((id) => `<li><span class="id">${id}</span>${RULES[id]}</li>`)
           .join('');
@@ -1863,9 +2055,10 @@
 
       // Links such as index.html#partner/report open that view.
       function openLink() {
-        const [role, view] = location.hash.slice(1).split('/');
+        const [role, view, device] = location.hash.slice(1).split('/');
         if (!VIEWS[role]) return;
         S.role = role;
+        if (role === 'partner') S.device = device === 'computer' ? 'computer' : 'phone';
         if (VIEWS[role][view] && !(view === 'code' && !codeAllowed())) DO.view(view);
       }
       window.addEventListener('hashchange', () => (openLink(), render()));

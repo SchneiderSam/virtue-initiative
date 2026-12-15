@@ -145,6 +145,9 @@ for their own devices.
 - Each row MUST tell these states apart: locked, recorded, opened with a code, unmonitored after a
   failure, protection off, and no data.
 - States MUST NOT differ by color alone.
+- The overview MUST be fully usable on a phone as well as on a computer. On a narrow screen nothing
+  may be cut off or need sideways scrolling, each day's bar MUST use the full width, and choosing a day
+  MUST work by touch. No information may be available only on hover.
 - Above the rows it MUST say how many gaps there were and how long they lasted in total.
 - Below the rows it MUST list each gap with its time, length and reason.
 - "No data" MUST be counted separately from gaps, because the phone may only have been off.
