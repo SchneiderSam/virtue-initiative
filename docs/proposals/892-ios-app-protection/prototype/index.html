@@ -445,6 +445,32 @@
         font-weight: 600;
         color: var(--muted);
       }
+      .phone .cell input.name {
+        flex: 1;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: right;
+      }
+      .phone .list .cell.accent {
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .groups {
+        list-style: none;
+        padding: 0;
+        margin: 0 0 10px;
+      }
+      .groups li {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0 12px;
+        padding: 4px 0;
+      }
       .phone .foot {
         padding: 7px 16px 0;
         font-size: 13px;
@@ -509,7 +535,7 @@
       .cell input:checked ~ .tick {
         visibility: visible;
       }
-      .cell input:not([role='switch']) {
+      .cell input:not([role='switch'], .name) {
         position: absolute;
         opacity: 0;
       }
@@ -1605,12 +1631,22 @@
         Travel: ['Maps'],
       };
       const APPS = Object.values(CATEGORIES).flat();
-      const LEVELS = {
-        strict: ['Strict', 'Open apps only while recording.'],
-        backup: ['With backup', 'Use a code if the recording fails or iOS stops it.'],
-        flexible: ['Flexible', 'Use a recording or a code at any time.'],
+      // How a group opens, strictest first. A change further down the list loosens it (AP-08).
+      const ACCESS = {
+        never: ['Always Locked', 'These apps stay locked, even while you record.'],
+        record: ['Recording', 'Open these apps only while recording.'],
+        backup: ['Recording, Code as Backup', 'Use a code if the recording fails or iOS stops it.'],
+        either: ['Recording or Code', 'Use either one at any time.'],
+        code: ['Code', 'Type a code. A recording does not open these apps.'],
       };
-      const RANK = ['strict', 'backup', 'flexible'];
+      const RANK = Object.keys(ACCESS);
+      const TEMPLATES = {
+        'High Risk': ['record', 'Opens only while recording'],
+        Distracting: ['code', 'Opens with a code'],
+        'Off Limits': ['never', 'Stays locked'],
+      };
+      const MAX_GROUPS = 5;
+      const NAME_MAX = 24;
       const KIND = {
         'code-gap': 'Opened with a code',
         crashed: 'Unmonitored after a failure',
@@ -1643,6 +1679,9 @@
         'duration',
         'codeLength',
         'settings',
+        'group',
+        'templates',
+        'codeFor',
         'confirm',
         'unlock',
         'picker',
@@ -1655,18 +1694,20 @@
       const RULES = {
         'AP-01': 'Protection is off until the person turns it on.',
         'AP-02':
-          'The person picks single apps, whole categories, or both. Some can be unlocked, others always stay locked. Partners see how many, not which.',
-        'AP-03': 'Three levels decide whether a code can be used. Strict is the default.',
+          'Apps are sorted into up to five groups. Templates give a quick start. Partners see each group, its rule and how many apps are in it.',
+        'AP-03':
+          'Each group has its own rule: recording, code, both, or always locked. An app in two groups opens only when both are open.',
         'AP-04':
-          'Protected apps are locked unless a temporary unlock is running. The lock screen leads straight to the recording, or to a code when the level allows one.',
+          'Protected apps are locked unless their group is open. The lock screen leads straight to what opens it.',
         'AP-05': 'Apps open only after one frame was received and scored.',
         'AP-06':
           'A stopped recording locks at once. After a crash, the lock returns in 15 minutes.',
         'AP-07':
-          'The code is new each time, cannot be pasted, and has a daily limit. The person sets its length.',
+          'A code opens one group. It is new each time, cannot be pasted, and has a daily limit. Each group has its own settings.',
         'AP-08':
           'Loosening a setting works at once. Changes are combined into one email, sent after 5 minutes or when the person leaves Virtue.',
-        'AP-09': 'A code unlock is not a risk. It shows in the log and the overview only.',
+        'AP-09':
+          'A code unlock is not a risk. It shows in the log, and as a gap only if the group can be recorded.',
         'AP-10': 'Partners see gaps at a glance, with the time and the reason.',
         'AP-11': 'Pausing ends a recording and locks the apps. Resuming does not open them.',
         'AP-13':
@@ -1677,7 +1718,10 @@
       };
       const SCREEN_RULES = {
         home: ['AP-04', 'AP-10'],
-        settings: ['AP-01', 'AP-02', 'AP-03', 'AP-08', 'AP-13'],
+        settings: ['AP-01', 'AP-02', 'AP-03', 'AP-13'],
+        templates: ['AP-02'],
+        group: ['AP-02', 'AP-03', 'AP-07', 'AP-08'],
+        codeFor: ['AP-07'],
         confirm: ['AP-08'],
         apps: ['AP-02', 'AP-08'],
         duration: ['AP-07', 'AP-08'],
@@ -1740,6 +1784,20 @@
         ],
       ];
 
+      let nextId = 1;
+      const newGroup = (name, access, apps = [], categories = []) => ({
+        id: nextId++,
+        name,
+        access,
+        apps: new Set(apps),
+        categories: new Set(categories),
+        minutes: 15,
+        codeLength: 32,
+        limit: 2,
+        used: 0,
+        until: null, // when a code unlock of this group ends
+      });
+
       const initial = () => ({
         role: 'me',
         view: 'report',
@@ -1747,21 +1805,23 @@
         drawer: false,
         seen: 0,
         now: 600,
-        mode: 'locked',
+        on: true,
+        everOn: true,
+        rec: 'none', // none, recording or crashed
+        crashEnd: null,
+        mode: 'locked', // what the day's timeline shows, see sync()
         since: 0,
-        until: null,
         segs: [],
-        // Two separate choices: apps that can be unlocked, and apps that stay locked
-        unlockable: { apps: new Set(['Instagram', 'X']), categories: new Set() },
-        always: { apps: new Set(['Reddit']), categories: new Set() },
-        target: 'unlockable',
-        level: 'strict',
-        minutes: 15,
+        groups: [
+          newGroup('High Risk', 'record', ['Instagram', 'X']),
+          newGroup('Distracting', 'code', ['YouTube']),
+          newGroup('Off Limits', 'never', ['Reddit']),
+        ],
+        edit: null, // the group being changed
+        codeGroup: null,
+        template: null, // the template of a group being added
         duration: 15,
-        codeLength: 32,
         lengthText: '',
-        limit: 2,
-        used: 0,
         backup: false,
         failNext: false,
         fromLock: false, // came from the lock screen, so lead back to the app
@@ -1795,6 +1855,7 @@
         me: {
           home: 'Home screen',
           shield: 'Locked app',
+          codeApp: 'Code-only app',
           always: 'Always locked app',
           unlock: 'Virtue',
           code: 'Code',
@@ -1803,14 +1864,16 @@
         partner: { report: 'Report', log: 'Logs', emails: 'Emails' },
       };
       const PARENT = {
-        app: 'shield',
         picker: 'unlock',
+        codeFor: 'unlock',
         link: 'unlock',
         reopen: 'settings',
         pause: 'unlock',
         menu: 'unlock',
         safari: 'unlock',
         apps: 'settings',
+        group: 'settings',
+        templates: 'settings',
         duration: 'settings',
         codeLength: 'settings',
         confirm: 'settings',
@@ -1823,18 +1886,28 @@
       // Each one starts from a fresh state and plays the same actions the phone offers.
       const SITUATIONS = {
         'Apps are locked': () => {},
+        'First setup': () => {
+          Object.assign(S, { on: false, everOn: false, groups: [], mode: 'unset' });
+          return 'settings';
+        },
         'Recording is running': () => {
           DO.record();
           advance(20);
         },
         'iOS stopped the recording': () => {
-          S.level = 'backup';
+          S.groups[0].access = 'backup';
           DO.record();
           advance(20);
           DO.system();
         },
-        'Opened with a code': () => {
-          S.level = 'flexible';
+        'Recorded group opened with a code': () => {
+          S.groups[0].access = 'either';
+          DO.code(S.groups[0].id);
+          DO.submit();
+          advance(5);
+        },
+        'Code-only group opened': () => {
+          DO.code(S.groups[1].id);
           DO.submit();
           advance(5);
         },
@@ -1859,14 +1932,23 @@
       const length = (m) =>
         m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
       const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-      const isOpen = () => ['recording', 'code-gap', 'crashed'].includes(S.mode);
       const inCategory = (app, categories) =>
         [...categories].some((category) => CATEGORIES[category].includes(app));
       const isIn = (app, { apps, categories }) => apps.has(app) || inCategory(app, categories);
-      const isAlways = (app) => isIn(app, S.always);
-      const isUnlockable = (app) => isIn(app, S.unlockable) && !isAlways(app);
-      const isLocked = (app) =>
-        (isAlways(app) && S.mode !== 'off') || (isUnlockable(app) && S.mode === 'locked');
+      const groupsOf = (app) =>
+        S.groups
+          .filter((group) => isIn(app, group))
+          .sort((a, b) => RANK.indexOf(a.access) - RANK.indexOf(b.access));
+      const recordable = (group) => ['record', 'backup', 'either'].includes(group.access);
+      const groupOpen = (group) => group.until !== null || (recordable(group) && S.rec !== 'none');
+      // An app in several groups opens only when all of them are open.
+      const lockOf = (app) => S.on && groupsOf(app).find((group) => !groupOpen(group));
+      const isLocked = (app) => Boolean(lockOf(app));
+      const strictest = (app) => groupsOf(app)[0]?.access;
+      const isAlways = (app) => strictest(app) === 'never';
+      const isCodeOnly = (app) => strictest(app) === 'code';
+      const isRecordable = (app) => ['record', 'backup', 'either'].includes(strictest(app));
+      const group = (id = S.edit) => S.groups.find((g) => g.id === Number(id));
       const size = ({ apps, categories }) => apps.size + categories.size;
       const chosen = ({ apps, categories }) => amount(apps.size, categories.size) || 'None';
       const amount = (apps, categories) =>
@@ -1878,37 +1960,50 @@
           .join(' and ');
       const log = (text, tag = '') => S.log.unshift({ at: S.now, text, tag });
 
-      function setMode(mode, until = null) {
+      // The day's timeline is about groups that can be recorded. A code-only group never makes a gap.
+      function sync() {
+        const coded = S.groups.some((g) => recordable(g) && g.until !== null);
+        const locked = coded ? 'code-gap' : 'locked';
+        const off = S.everOn ? 'off' : 'unset';
+        const mode = !S.on ? off : S.rec !== 'none' ? S.rec : locked;
         if (mode !== S.mode) {
           if (S.now > S.since) S.segs.push([S.since, S.now, S.mode]);
           S.since = S.now;
+          S.mode = mode;
         }
-        S.mode = mode;
-        S.until = until;
         if (S.screen === 'app' && isLocked(S.app)) S.screen = 'shield';
       }
 
+      const gapUntil = () =>
+        S.crashEnd ?? Math.max(0, ...S.groups.filter(recordable).map((g) => g.until ?? 0));
+
       function advance(minutes) {
         const target = Math.min(S.now + minutes, DAY_END);
-        if (S.sendAt !== null && S.sendAt <= target) {
-          const until = S.sendAt;
-          if (S.until === null || S.until > until) {
-            S.now = until;
-            sendMail();
-          }
-        }
-        if (S.until !== null && S.until <= target) {
-          S.now = S.until;
-          log(
-            S.mode === 'crashed'
-              ? 'Protected apps were locked again. Virtue had stopped monitoring.'
-              : 'The code unlock ended and protected apps were locked again.',
-          );
-          setMode('locked');
-        }
-        if (S.sendAt !== null && S.sendAt <= target) {
-          S.now = S.sendAt;
-          sendMail();
+        // Handles whatever ends on the way, in order
+        for (;;) {
+          const ends = S.groups
+            .filter((g) => g.until !== null)
+            .map((g) => [
+              g.until,
+              () => {
+                g.until = null;
+                log(`${g.name}: The code unlock ended and the apps were locked again.`);
+              },
+            ]);
+          if (S.crashEnd !== null)
+            ends.push([
+              S.crashEnd,
+              () => {
+                Object.assign(S, { rec: 'none', crashEnd: null });
+                log('Protected apps were locked again. Virtue had stopped monitoring.');
+              },
+            ]);
+          if (S.sendAt !== null) ends.push([S.sendAt, sendMail]);
+          const next = ends.filter(([at]) => at <= target).sort((a, b) => a[0] - b[0])[0];
+          if (!next) break;
+          S.now = next[0];
+          next[1]();
+          sync();
         }
         S.now = target;
       }
@@ -1927,40 +2022,61 @@
             ? 'The recording was stopped by the user. Protected apps were locked.'
             : 'iOS stopped the recording. Protected apps were locked.',
         );
-        setMode('locked');
+        S.rec = 'none';
+        sync();
         if (!byUser)
           S.banner =
             'The recording stopped and your protected apps are locked. Tap to unlock them.';
       }
 
-      const codeAllowed = () => S.level === 'flexible' || (S.level === 'backup' && S.backup);
-      const codeReady = () => codeAllowed() && S.mode !== 'off' && S.used < S.limit;
+      const usesCode = (g) => ['backup', 'either', 'code'].includes(g.access);
+      const codeReady = (g) =>
+        S.on &&
+        usesCode(g) &&
+        (g.access !== 'backup' || S.backup) &&
+        !groupOpen(g) &&
+        g.used < g.limit;
+      const codeGroups = () => S.groups.filter(codeReady);
 
-      function newCode() {
+      function newCode(size) {
         const chars = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-        const random = crypto.getRandomValues(new Uint32Array(S.codeLength));
+        const random = crypto.getRandomValues(new Uint32Array(size));
         S.code = Array.from(random, (n) => chars[n % chars.length]).join('');
       }
 
       const plain = (text) => text.replace(/\s/g, '');
 
       // A change is applied at once, or after confirmation when it emails partners (AP-08).
-      function change(text, weaker, apply, title = 'Loosen Protection?', action = 'Change') {
+      // The log and the dialog name the group. The email does not, because the server can read it.
+      function change(text, weaker, apply, options = {}) {
+        const { of = null, title = 'Loosen Protection?', action = 'Change' } = options;
+        const full = of ? `${of.name}: ${text}` : text;
         if (!weaker) {
           apply();
-          log(text);
+          sync();
+          log(full);
         } else {
-          S.pending = { text, apply, title, action };
+          const mail = of ? `One group: ${text}` : text;
+          S.pending = { text: full, mail, apply, title, action, back: of ? 'group' : 'settings' };
           S.screen = 'confirm';
         }
       }
+
+      const taken = (name, but = null) =>
+        S.groups.some((g) => g !== but && g.name.toLowerCase() === name.toLowerCase());
+      const freeName = (name) => {
+        let result = name;
+        for (let i = 2; taken(result); i += 1) result = `${name} ${i}`;
+        return result;
+      };
 
       // Virtue gets no name for a locked app, so the person says once which app it is (AP-14).
       // For an app locked through its category, iOS names only the category.
       function goBack() {
         if (!S.fromLock) return;
         if (S.links[S.app]) DO.open(S.links[S.app]);
-        else if (S.unlockable.apps.has(S.app) && !S.asked.has(S.app)) S.screen = 'link';
+        else if (groupsOf(S.app).some((g) => g.apps.has(S.app)) && !S.asked.has(S.app))
+          S.screen = 'link';
       }
 
       const DO = {
@@ -1968,9 +2084,23 @@
         safari: () => (S.screen = 'safari'),
         settings: () => ((S.banner = ''), (S.message = ''), (S.screen = 'settings')),
         menu: () => (S.screen = 'menu'),
-        apps: (target) => {
-          const { apps, categories } = S[target];
-          S.target = target;
+        group: (id) => {
+          if (id) S.edit = Number(id);
+          S.message = '';
+          S.screen = 'group';
+        },
+        templates: () => (S.screen = 'templates'),
+        // Choosing a template leads straight to its apps
+        add: (name) => {
+          S.template = name;
+          S.draft = { apps: new Set(), categories: new Set() };
+          S.expanded = new Set();
+          S.message = '';
+          S.screen = 'apps';
+        },
+        apps: () => {
+          const { apps, categories } = group();
+          S.template = null;
           S.draft = { apps: new Set(apps), categories: new Set(categories) };
           S.expanded = new Set(
             Object.keys(CATEGORIES).filter((c) => CATEGORIES[c].some((app) => apps.has(app))),
@@ -1978,10 +2108,27 @@
           S.message = '';
           S.screen = 'apps';
         },
-        duration: () => ((S.duration = S.minutes), (S.screen = 'duration')),
+        closeApps: () => {
+          S.message = '';
+          S.screen = S.template ? 'settings' : 'group';
+        },
+        remove: () => {
+          const g = group();
+          const last = S.groups.length === 1;
+          change(
+            `The group was deleted.${last ? ' App protection was turned off.' : ''}`,
+            true,
+            () => {
+              S.groups = S.groups.filter((other) => other !== g);
+              if (last) Object.assign(S, { on: false, rec: 'none', crashEnd: null });
+            },
+            { of: g, title: 'Delete Group?', action: 'Delete' },
+          );
+        },
+        duration: () => ((S.duration = group().minutes), (S.screen = 'duration')),
         codeLength: () => {
           S.message = '';
-          S.lengthText = String(S.codeLength);
+          S.lengthText = String(group().codeLength);
           S.screen = 'codeLength';
         },
         saveLength: () => {
@@ -1991,13 +2138,15 @@
             S.message = `Enter a number from ${CODE_MIN} to ${CODE_MAX}.`;
             return;
           }
+          const g = group();
           S.message = '';
-          S.screen = 'settings';
-          if (value === S.codeLength) return;
+          S.screen = 'group';
+          if (value === g.codeLength) return;
           change(
-            `The code length was changed from ${S.codeLength} to ${value} characters.`,
-            value < S.codeLength,
-            () => (S.codeLength = value),
+            `The code length was changed from ${g.codeLength} to ${value} characters.`,
+            value < g.codeLength,
+            () => (g.codeLength = value),
+            { of: g },
           );
         },
         turn: (value) => {
@@ -2006,21 +2155,39 @@
         },
         saveDuration: () => {
           const value = S.duration;
-          S.screen = 'settings';
-          if (value === S.minutes) return;
+          const g = group();
+          S.screen = 'group';
+          if (value === g.minutes) return;
           change(
-            `Code unlocks were changed from ${count(S.minutes, 'minute')} to ${count(value, 'minute')}.`,
-            value > S.minutes,
-            () => (S.minutes = value),
+            `Code unlocks were changed from ${count(g.minutes, 'minute')} to ${count(value, 'minute')}.`,
+            value > g.minutes,
+            () => (g.minutes = value),
+            { of: g },
           );
         },
         expand: (category) => {
           if (!S.expanded.delete(category)) S.expanded.add(category);
         },
         saveApps: () => {
-          const { draft, target } = S;
-          const old = S[target];
-          const always = target === 'always';
+          const { draft, template } = S;
+          if (!size(draft)) {
+            S.message = `Choose at least one app or category${template ? '' : ', or delete the group'}.`;
+            return;
+          }
+          if (template) {
+            const [access] = TEMPLATES[template] || ['record'];
+            const g = newGroup(freeName(template), access, draft.apps, draft.categories);
+            S.groups.push(g);
+            // The first group turns protection on
+            if (S.groups.length === 1) Object.assign(S, { on: true, everOn: true });
+            sync();
+            log(`${g.name}: The group was added with ${chosen(g)}. Rule: ${ACCESS[access][0]}.`);
+            S.edit = g.id;
+            S.template = null;
+            S.screen = TEMPLATES[template] ? 'settings' : 'group';
+            return;
+          }
+          const old = group();
           const missing = (from, to) => [...from].filter((item) => !to.has(item));
           const diff = (from, to) =>
             amount(
@@ -2029,23 +2196,22 @@
             );
           const added = diff(draft, old);
           const removed = diff(old, draft);
-          // An app that is always locked as well stays locked, so removing it here loosens nothing.
+          // An app that an always locked group holds as well stays locked, so this loosens nothing.
+          const stays = (app) =>
+            S.groups.some((g) => g !== old && g.access === 'never' && g.apps.has(app));
           const weaker =
             missing(old.categories, draft.categories).length > 0 ||
-            missing(old.apps, draft.apps).some((app) => always || !isAlways(app));
-          if (!size(draft) && !size(S[always ? 'unlockable' : 'always'])) {
-            S.message = 'Choose at least one app or category, or turn App Protection off.';
-            return;
-          }
-          S.screen = 'settings';
+            missing(old.apps, draft.apps).some((app) => !stays(app));
+          S.screen = 'group';
           if (!added && !removed) return;
           const parts = [];
           if (removed) parts.push(`${removed} removed`);
           if (added) parts.push(`${added} added`);
           change(
-            `The ${always ? 'always locked apps' : 'apps that can be unlocked'} were changed: ${parts.join(', ')}. Chosen now: ${chosen(draft).toLowerCase()}.`,
+            `The apps were changed: ${parts.join(', ')}. Chosen now: ${chosen(draft)}.`,
             weaker,
-            () => (S[target] = draft),
+            () => Object.assign(old, draft),
+            { of: old },
           );
         },
         unlock: () => (
@@ -2072,7 +2238,7 @@
         linkApp: (app) => ((S.app = app), (S.fromLock = false), (S.screen = 'link')),
         reopen: () => (S.screen = 'reopen'),
         lockRecord: () => (DO.picker(), (S.fromLock = true)),
-        lockCode: () => (DO.code(), (S.message = ''), (S.fromLock = true)),
+        lockCode: () => (DO.code(lockOf(S.app).id), (S.fromLock = true)),
         picker: () => ((S.message = ''), (S.screen = 'picker')),
         decline: () => {
           S.message = 'The recording was not started.';
@@ -2089,53 +2255,76 @@
           }
           S.backup = false;
           S.message = '';
-          setMode('recording');
-          log('A recording started and protected apps were opened.');
+          S.rec = 'recording';
+          S.crashEnd = null;
+          const opened = S.groups.filter(recordable);
+          // A recording takes over the code unlocks of the groups it opens.
+          for (const g of opened) g.until = null;
+          sync();
+          log(`A recording started and opened ${opened.map((g) => g.name).join(', ')}.`);
           goBack();
         },
         stop: () => ((S.fromLock = false), stopRecording(true)),
-        code: () => (newCode(), (S.banner = ''), (S.screen = 'code')),
+        code: (id) => {
+          const ready = codeGroups();
+          S.banner = '';
+          S.message = '';
+          if (!id && ready.length > 1) {
+            S.screen = 'codeFor';
+            return;
+          }
+          S.codeGroup = Number(id || ready[0].id);
+          newCode(group(S.codeGroup).codeLength);
+          S.screen = 'code';
+        },
         submit: () => {
-          S.used += 1;
-          setMode('code-gap', S.now + S.minutes);
+          const g = group(S.codeGroup);
+          g.used += 1;
+          g.until = S.now + g.minutes;
+          sync();
           log(
-            `Protected apps were opened with a code for ${count(S.minutes, 'minute')}, without monitoring.`,
-            'Gap',
+            `${g.name}: The apps were opened with a code for ${count(g.minutes, 'minute')}.`,
+            recordable(g) ? 'Gap' : '',
           );
           S.screen = 'unlock';
           goBack();
         },
         confirm: () => {
-          S.pending.apply();
-          log(S.pending.text, 'In email');
-          S.waiting.push(S.pending.text);
+          const { apply, text, mail, back } = S.pending;
+          apply();
+          sync();
+          log(text, 'In email');
+          S.waiting.push(mail);
           S.sendAt ??= S.now + COLLECT;
-          if (S.mode === 'off') sendMail();
+          if (!S.on) sendMail();
           S.pending = null;
-          S.screen = 'settings';
+          S.screen = back === 'group' && group() ? 'group' : 'settings';
         },
-        cancel: () => ((S.pending = null), (S.screen = 'settings')),
+        cancel: () => ((S.screen = S.pending.back), (S.pending = null)),
         power: () => {
-          if (S.mode === 'off')
-            change('App protection was turned on.', false, () => setMode('locked'));
+          if (!S.on) change('App protection was turned on.', false, () => (S.on = true));
           else
             change(
               'App protection was turned off.',
               true,
-              () => setMode('off'),
-              'Turn Off App Protection?',
-              'Turn Off',
+              () => {
+                Object.assign(S, { on: false, rec: 'none', crashEnd: null });
+                for (const g of S.groups) g.until = null;
+              },
+              { title: 'Turn Off App Protection?', action: 'Turn Off' },
             );
         },
         system: () => stopRecording(false),
         crash: () => {
           S.backup = true;
-          setMode('crashed', S.now + LEASE);
+          S.rec = 'crashed';
+          S.crashEnd = S.now + LEASE;
+          sync();
         },
         restart: () => {
           S.screen = 'home';
           S.banner = '';
-          if (S.mode === 'recording') DO.crash();
+          if (S.rec === 'recording') DO.crash();
         },
         wait: (minutes) => advance(Number(minutes)),
         fill: () => {
@@ -2165,9 +2354,10 @@
         pause: () => (S.screen = 'pause'),
         pauseNow: () => {
           S.screen = 'unlock';
-          if (S.mode === 'recording') stopRecording(true);
-          S.backup = false;
-          S.paused = true;
+          if (S.rec === 'recording') stopRecording(true);
+          Object.assign(S, { backup: false, paused: true, rec: 'none', crashEnd: null });
+          for (const g of S.groups.filter(recordable)) g.until = null;
+          sync();
           log('Monitoring was paused.');
         },
         resume: () => {
@@ -2184,7 +2374,8 @@
             S.view = view;
             S.drawer = false;
             $('web').scrollTop = 0;
-          } else if (view === 'shield') DO.open(APPS.find(isUnlockable));
+          } else if (view === 'shield') DO.open(APPS.find(isRecordable));
+          else if (view === 'codeApp') DO.open(APPS.find(isCodeOnly));
           else if (view === 'always') DO.open(APPS.find(isAlways));
           else DO[view]();
         },
@@ -2192,21 +2383,42 @@
       };
 
       const CHANGE = {
-        level: (value) =>
+        access: (value) => {
+          const g = group();
           change(
-            `The protection level was changed from ${LEVELS[S.level][0]} to ${LEVELS[value][0]}.`,
-            RANK.indexOf(value) > RANK.indexOf(S.level),
-            () => (S.level = value),
-          ),
+            `The rule was changed from ${ACCESS[g.access][0]} to ${ACCESS[value][0]}.`,
+            RANK.indexOf(value) > RANK.indexOf(g.access),
+            () => {
+              g.access = value;
+              // A running code unlock ends when the new rule allows no code.
+              if (!['either', 'code'].includes(value)) g.until = null;
+            },
+            { of: g },
+          );
+        },
+        name: (value) => {
+          const g = group();
+          const name = value.replace(/[<>&"]/g, '').trim();
+          if (!name || name === g.name) return;
+          if (taken(name, g)) {
+            S.message = 'Another group has this name.';
+            return;
+          }
+          log(`${g.name}: The group was renamed to ${name}.`);
+          g.name = name;
+        },
         app: (value, on) => S.draft.apps[on ? 'add' : 'delete'](value),
         category: (value, on) => S.draft.categories[on ? 'add' : 'delete'](value),
         power: () => DO.power(),
-        limit: (value) =>
+        limit: (value) => {
+          const g = group();
           change(
-            `The daily limit for code unlocks was changed from ${S.limit} to ${value}.`,
-            Number(value) > S.limit,
-            () => (S.limit = Number(value)),
-          ),
+            `The daily limit for code unlocks was changed from ${g.limit} to ${value}.`,
+            Number(value) > g.limit,
+            () => (g.limit = Number(value)),
+            { of: g },
+          );
+        },
         failNext: (_, on) => (S.failNext = on),
       };
 
@@ -2261,6 +2473,10 @@
         `<button class="info" data-do="info" data-arg="${id}" aria-expanded="${S.info.has(id)}" aria-label="${label}">${icon('info', 18, 2)}</button>`;
       const cta = (label, action, cls = '', off = false) =>
         button(label, action, '', `cta ${cls}`, off);
+      const chev = () => `<span class="chev">${icon('chev', 16)}</span>`;
+      // A row that leads further, with an optional second line and value
+      const nav = (action, label, { arg = '', small = '', value = '' } = {}) =>
+        `<button class="cell" data-do="${action}" data-arg="${arg}"><span class="grow">${label}${small ? `<small>${small}</small>` : ''}</span>${value ? `<span class="value">${value}${chev()}</span>` : chev()}</button>`;
       const appIcon = (app) =>
         `<button class="icon ${isLocked(app) ? 'dim' : ''}" data-do="${app === 'Virtue' ? 'unlock' : 'open'}" data-arg="${app}">${tile(app)}<span>${isLocked(app) ? icon('hourglass', 11, 2.6) : ''}${app}</span></button>`;
       const sheet = (base, content, cls = '') =>
@@ -2275,32 +2491,40 @@
       const safariText = () =>
         S.paused ? 'Paused' : S.safariFails ? 'Screenshots failed' : 'Active, 2 minutes ago';
 
+      const named = (groups) =>
+        groups.length === 1 ? groups[0].name : count(groups.length, 'group');
+
       // What this proposal adds to Home
       function protection() {
-        const left = S.limit - S.used;
-        const until = S.until === null ? '' : time(S.until);
+        const opened = S.groups.filter(groupOpen);
+        const coded = opened.filter((g) => g.until !== null);
+        const until = time(Math.max(0, ...coded.map((g) => g.until)));
+        const some = S.groups.some(recordable);
+        const codeText = `${named(coded)} open until ${until}`;
         const [kind, symbol, text] = {
           off: ['none', 'off', 'Off'],
-          recording: ['good', 'screen', 'Open and monitored'],
-          'code-gap': ['warn', 'unlock', `Open until ${until}`],
-          crashed: ['bad', 'alert', `Recording stopped, locks at ${until}`],
-          locked: [
-            'none',
-            'lock',
-            S.paused && size(S.unlockable) ? 'Locked, resume monitoring to record' : 'Locked',
-          ],
+          unset: ['none', 'off', 'Not set up'],
+          crashed: ['bad', 'alert', `Recording stopped, locks at ${time(S.crashEnd ?? 0)}`],
+          recording: ['good', 'screen', `${named(opened.filter(recordable))} open and monitored`],
+          'code-gap': ['warn', 'unlock', codeText],
+          locked: coded.length
+            ? ['none', 'unlock', codeText]
+            : ['none', 'lock', S.paused && some ? 'Locked, resume monitoring to record' : 'Locked'],
         }[S.mode];
-        const some = size(S.unlockable) > 0;
-        const canRecord = some && !S.paused && !['off', 'recording'].includes(S.mode);
-        const offerCode = some && ['locked', 'crashed'].includes(S.mode) && codeAllowed();
+        const canRecord = S.on && some && !S.paused && S.rec !== 'recording';
+        const ready = codeGroups();
+        const left =
+          ready.length === 1
+            ? `${ready[0].name}, ${ready[0].limit - ready[0].used} left today`
+            : named(ready);
         const buttons =
           (S.message ? `<p class="error" role="alert">${S.message}</p>` : '') +
-          (S.fromLock && ['recording', 'code-gap'].includes(S.mode)
+          (S.fromLock && opened.length && S.rec !== 'crashed'
             ? `<p role="status">You can go back to your app now.</p>`
             : '') +
           (canRecord ? cta('Start Recording', 'picker', 'main') : '') +
-          (S.mode === 'recording' ? cta('Stop Recording', 'stop', 'red') : '') +
-          (offerCode ? cta('Use a Code', 'code', '', left <= 0) + `<p>${left} left today</p>` : '');
+          (S.rec === 'recording' ? cta('Stop Recording', 'stop', 'red') : '') +
+          (ready.length ? cta('Use a Code', 'code') + `<p>${left}</p>` : '');
         return `<div class="protection isnew"><div class="list">
           <button class="cell" data-do="settings">${dot(kind, symbol)}<span class="grow">Apps<small>${text}</small></span><span class="chev">${icon('chev', 16)}</span></button>
           ${buttons ? `<div class="stack">${buttons}</div>` : ''}</div></div>`;
@@ -2320,10 +2544,10 @@
           : S.safariFails
             ? ['bad', 'alert', 'Monitoring needs attention', 'Recent screenshot captures failed.']
             : ['code-gap', 'crashed'].includes(S.mode)
-              ? ['warn', 'alert', 'Apps not monitored', `Until ${time(S.until)}`]
+              ? ['warn', 'alert', 'Apps not monitored', `Until ${time(gapUntil())}`]
               : ['good', 'check', 'Monitoring active', '2 partners'];
         // One main button: the recording if there is one to start or stop, otherwise today's.
-        const recordable = size(S.unlockable) > 0 && S.mode !== 'off';
+        const recording = S.on && S.groups.some(recordable);
         return `<div class="scroll">
           <div class="brand">${logo(28)}Virtue Initiative${round('menu', 'menu', 'Menu', '')}</div>
           <div class="focus">
@@ -2338,7 +2562,7 @@
           ${
             S.paused
               ? ''
-              : `<div class="stack actions ismoved">${cta('Add More Partners', 'existing', recordable ? '' : 'main')}${S.safariFails ? cta('Report an Issue', 'existing') : ''}${cta('Pause Monitoring', 'pause')}</div>`
+              : `<div class="stack actions ismoved">${cta('Add More Partners', 'existing', recording ? '' : 'main')}${S.safariFails ? cta('Report an Issue', 'existing') : ''}${cta('Pause Monitoring', 'pause')}</div>`
           }
           <div class="legal">${link('Privacy Policy')}${link('Terms of Use')}</div></div>`;
       }
@@ -2350,7 +2574,9 @@
           <div class="cell still-cell"><span class="grow">Last Report</span><span class="value">2 minutes ago</span></div></div>
           <div class="list" style="margin-top: 26px"><button class="cell" data-do="existing"><span class="grow">Check Extension</span><span class="chev">${icon('chev', 16)}</span></button></div></div>`;
 
-      const singles = () => [...S.unlockable.apps].filter(isUnlockable);
+      // Apps chosen by themselves that can open at all
+      const singles = () =>
+        APPS.filter((app) => !isAlways(app) && S.groups.some((g) => g.apps.has(app)));
 
       function linkSheet() {
         const row = (app) =>
@@ -2375,40 +2601,63 @@
                 `<button class="cell" data-do="linkApp" data-arg="${app}">${tile(app, 'row')}<span class="grow">${app}</span><span class="value">${S.links[app] || 'Off'}<span class="chev">${icon('chev', 16)}</span></span></button>`,
             )
             .join('')}</div>
-          ${S.unlockable.categories.size ? '<p class="foot">Apps locked through a category can\'t be opened again by Virtue.</p>' : ''}`,
+          ${S.groups.some((g) => g.access !== 'never' && g.categories.size) ? '<p class="foot">Apps locked through a category can\'t be opened again by Virtue.</p>' : ''}`,
         );
 
+      const templateList = () =>
+        `<div class="list">${Object.entries(TEMPLATES)
+          .map(([name, [, text]]) => nav('add', name, { arg: name, small: text }))
+          .join(
+            '',
+          )}${nav('add', 'Own Group', { arg: 'My Group', small: 'You choose the rule' })}</div>`;
+
       function settings() {
-        const on = S.mode !== 'off';
-        const about = 'Protected apps stay locked unless Virtue is monitoring your screen.';
-        const picker = (name, label, values, current, unit) =>
-          `<label class="cell"><span class="grow">${label}</span><span class="value"><select data-change="${name}">${values
-            .map(
-              (v) => `<option value="${v}" ${v === current ? 'selected' : ''}>${v}${unit}</option>`,
-            )
-            .join('')}</select>${icon('updown', 16)}</span></label>`;
-        const appRow = (target, label) =>
-          `<button class="cell" data-do="apps" data-arg="${target}"><span class="grow">${label}</span><span class="value">${chosen(S[target])}<span class="chev">${icon('chev', 16)}</span></span></button>`;
-        const levels = RANK.map(
-          (l) =>
-            `<label class="cell"><input type="radio" name="level" data-change="level" value="${l}" ${S.level === l ? 'checked' : ''}><span class="grow">${LEVELS[l][0]}${S.level === l || S.info.has('levels') ? `<small>${LEVELS[l][1]}</small>` : ''}</span><span class="tick">${icon('check', 20, 2.8)}</span></label>`,
-        ).join('');
-        const code =
-          S.level === 'strict'
-            ? ''
-            : `<div class="head">Code</div><div class="list"><button class="cell" data-do="duration"><span class="grow">Opens Apps For</span><span class="value">${S.minutes} min<span class="chev">${icon('chev', 16)}</span></span></button><button class="cell" data-do="codeLength"><span class="grow">Code Length</span><span class="value">${S.codeLength}<span class="chev">${icon('chev', 16)}</span></span></button>${picker('limit', 'Codes per Day', [1, 2, 3, 4, 5], S.limit, '')}</div>`;
-        return `<div class="nav">${round('back', 'unlock', 'Back')}<h3 class="isnew">App Protection</h3></div><div class="scroll">
-          <div class="list"><label class="cell"><span class="grow">App Protection</span><input type="checkbox" role="switch" data-change="power" ${on ? 'checked' : ''}></label></div>
-          ${on ? '' : `<p class="foot">${about}</p>`}
-          ${S.mode === 'code-gap' ? `<p class="foot">Your apps are open without monitoring until ${time(S.until)}.</p>` : ''}
+        const about = 'Sort apps into groups. Each group has its own rule for what opens it.';
+        const title = `<div class="nav">${round('back', 'unlock', 'Back')}<h3 class="isnew">App Protection</h3></div>`;
+        if (!S.groups.length)
+          return `${title}<div class="scroll"><p class="foot">${about}</p>
+            <div class="head">Add Your First Group</div>${templateList()}
+            <p class="foot">Its apps lock as soon as you have chosen them.</p></div>`;
+        const state = (g) => {
+          if (!groupOpen(g)) return ACCESS[g.access][0];
+          const end = g.until ?? S.crashEnd;
+          return end === null ? 'Open and monitored' : `Open until ${time(end)}`;
+        };
+        const groups = S.groups
+          .map((g) => nav('group', g.name, { arg: g.id, small: state(g), value: chosen(g) }))
+          .join('');
+        const linked = count(singles().filter((app) => S.links[app]).length, 'app');
+        return `${title}<div class="scroll">
+          <div class="list"><label class="cell"><span class="grow">App Protection</span><input type="checkbox" role="switch" data-change="power" ${S.on ? 'checked' : ''}></label></div>
           ${
-            on
-              ? `<div class="head">Locked Apps ${info('lists', 'About locked apps')}</div><div class="list">${appRow('unlockable', 'Can Be Unlocked')}${appRow('always', 'Always Locked')}${S.unlockable.apps.size ? `<button class="cell" data-do="reopen"><span class="grow">Open Again After Unlock</span><span class="value">${count(singles().filter((app) => S.links[app]).length, 'app')}<span class="chev">${icon('chev', 16)}</span></span></button>` : ''}</div>
-                ${S.info.has('lists') ? '<p class="foot">A recording or a code opens the apps that can be unlocked. Always locked apps stay locked, even while you record. An app in both lists stays locked.</p>' : ''}
-                <div class="head">Level ${info('levels', 'About the levels')}</div><div class="list" role="radiogroup" aria-label="Level">${levels}</div>
-                ${S.info.has('levels') ? `<p class="foot">${about} Your partners get an email when you loosen protection.</p>` : ''}${code}`
-              : ''
+            S.on
+              ? `<div class="head">Groups ${info('groups', 'About groups')}</div><div class="list">${groups}${S.groups.length < MAX_GROUPS ? `<button class="cell accent" data-do="templates">Add Group</button>` : ''}</div>
+                ${S.info.has('groups') ? `<p class="foot">${about} A recording opens every group that allows one. A code opens only its own group. An app in two groups opens only when both are open. You can have up to ${MAX_GROUPS} groups.</p>` : ''}
+                ${singles().length ? `<div class="list" style="margin-top: 26px">${nav('reopen', 'Open Again After Unlock', { value: linked })}</div>` : ''}`
+              : `<p class="foot">All apps are open. Your groups are kept.</p>`
           }</div>`;
+      }
+
+      function groupPage() {
+        const g = group();
+        const limits = [1, 2, 3, 4, 5]
+          .map((v) => `<option value="${v}" ${v === g.limit ? 'selected' : ''}>${v}</option>`)
+          .join('');
+        const rules = [...RANK.slice(1), 'never']
+          .map(
+            (id) =>
+              `<label class="cell"><input type="radio" name="access" data-change="access" value="${id}" ${g.access === id ? 'checked' : ''}><span class="grow">${ACCESS[id][0]}${g.access === id || S.info.has('rules') ? `<small>${ACCESS[id][1]}</small>` : ''}</span><span class="tick">${icon('check', 20, 2.8)}</span></label>`,
+          )
+          .join('');
+        const code = usesCode(g)
+          ? `<div class="head">Code</div><div class="list">${nav('duration', 'Opens Apps For', { value: `${g.minutes} min` })}${nav('codeLength', 'Code Length', { value: String(g.codeLength) })}<label class="cell"><span class="grow">Codes per Day</span><span class="value"><select data-change="limit">${limits}</select>${icon('updown', 16)}</span></label></div>`
+          : '';
+        return `<div class="nav">${round('back', 'settings', 'Back')}<h3 class="isnew">${g.name}</h3></div><div class="scroll">
+          <div class="list"><label class="cell"><span>Name</span><input class="name" type="text" data-change="name" maxlength="${NAME_MAX}" value="${g.name}" autocomplete="off"></label>${nav('apps', 'Apps', { value: chosen(g) })}</div>
+          ${S.message ? `<p class="foot error" role="alert">${S.message}</p>` : ''}
+          <div class="head">Opens With ${info('rules', 'About the rules')}</div><div class="list" role="radiogroup" aria-label="Opens With">${rules}</div>
+          ${S.info.has('rules') ? '<p class="foot">Your partners get an email when you loosen a group.</p>' : ''}${code}
+          <div class="list" style="margin-top: 26px"><button class="cell danger" data-do="remove">Delete Group</button></div></div>`;
       }
 
       function categoryList([category, apps]) {
@@ -2425,18 +2674,25 @@
 
       // Apple's lock screen allows a title, a text and two buttons. A code can't be typed on it.
       function lockScreen() {
-        const always = isAlways(S.app);
+        const g = lockOf(S.app);
+        const always = g.access === 'never';
+        const ready = codeReady(g);
+        const close = cta('Close', 'home', recordable(g) || ready ? '' : 'main');
         const text = always
           ? 'You chose to keep this app locked.'
-          : S.paused
-            ? `Monitoring is paused. Resume it in Virtue${codeReady() ? ', or use a code' : ''}.`
-            : `Start a recording${codeReady() ? ' or use a code' : ''} to open this app.`;
-        const buttons = always
-          ? cta('Close', 'home', 'main')
+          : g.access === 'code'
+            ? ready
+              ? 'Use a code to open this app.'
+              : 'You have no codes left today.'
+            : S.paused
+              ? `Monitoring is paused. Resume it in Virtue${ready ? ', or use a code' : ''}.`
+              : `Start a recording${ready ? ' or use a code' : ''} to open this app.`;
+        const buttons = !recordable(g)
+          ? (ready ? cta('Use a Code', 'lockCode', 'main') : '') + close
           : (S.paused
               ? cta('Open Virtue', 'unlock', 'main')
               : cta('Start Recording', 'lockRecord', 'main')) +
-            (codeReady() ? cta('Use a Code', 'lockCode') : cta('Close', 'home'));
+            (ready ? cta('Use a Code', 'lockCode') : close);
         return `${fakeApp()}<div class="layer shield">${tile('Virtue')}<h3 class="isnew">${S.app} Is ${always ? 'Always Locked' : 'Protected'}</h3>
           <p>${text}</p>
           <div class="stack">${buttons}</div></div>`;
@@ -2465,13 +2721,28 @@
           <p class="foot" style="text-align: center; margin-top: 18px">Build 0.1.9</p></div>`,
         pause: () =>
           `<div class="layer" inert>${virtueHome()}</div><div class="veil"><div class="alert glass" role="alertdialog" aria-modal="true"><h3>Pause monitoring?</h3>
-          <p>This will stop monitoring on this device. People monitoring you may be alerted.${S.mode === 'off' ? '' : ' <span class="isnew">Your protected apps will be locked.</span>'}</p>
+          <p>This will stop monitoring on this device. People monitoring you may be alerted.${S.on && S.groups.some(recordable) ? ' <span class="isnew">Apps that need a recording will be locked.</span>' : ''}</p>
           <div class="stack">${cta('Pause Monitoring', 'pauseNow', 'red')}${cta('Cancel', 'unlock')}</div></div></div>`,
         settings,
+        group: groupPage,
+        templates: () =>
+          sheet(settings(), `${sheetHead('Add Group', 'settings')}${templateList()}`),
+        codeFor: () =>
+          sheet(
+            virtueHome(),
+            `${sheetHead('Use a Code', 'unlock')}<div class="list">${codeGroups()
+              .map((g) =>
+                nav('code', g.name, {
+                  arg: g.id,
+                  small: `${count(g.minutes, 'minute')}, ${g.limit - g.used} left today`,
+                }),
+              )
+              .join('')}</div>`,
+          ),
         apps: () =>
           sheet(
-            settings(),
-            `${sheetHead(S.target === 'always' ? 'Always Locked' : 'Can Be Unlocked', 'settings', round('check', 'saveApps', 'Done', 'done'))}
+            S.template ? settings() : groupPage(),
+            `${sheetHead(S.template || group().name, 'closeApps', round('check', 'saveApps', 'Done', 'done'))}
             ${Object.entries(CATEGORIES).map(categoryList).join('')}
             ${S.draft.categories.size ? '<p class="foot">A category also locks apps from it that you install later.</p>' : ''}
             ${S.message ? `<p class="hint error" role="alert">${S.message}</p>` : ''}`,
@@ -2479,8 +2750,8 @@
           ),
         duration: () =>
           sheet(
-            settings(),
-            `${sheetHead('Opens Apps For', 'settings', round('check', 'saveDuration', 'Done', 'done'))}
+            groupPage(),
+            `${sheetHead('Opens Apps For', 'group', round('check', 'saveDuration', 'Done', 'done'))}
             <div class="wheelbox"><div class="wheel" id="wheel" tabindex="0" role="spinbutton" aria-label="Minutes" aria-valuemin="1" aria-valuemax="${MAX_MINUTES}" aria-valuenow="${S.duration}">${Array.from(
               { length: MAX_MINUTES },
               (_, i) => `<div data-do="turn" data-arg="${i + 1}">${i + 1} min</div>`,
@@ -2488,15 +2759,15 @@
           ),
         codeLength: () =>
           sheet(
-            settings(),
-            `${sheetHead('Code Length', 'settings', round('check', 'saveLength', 'Done', 'done'))}
+            groupPage(),
+            `${sheetHead('Code Length', 'group', round('check', 'saveLength', 'Done', 'done'))}
             <input type="text" inputmode="numeric" id="lengthField" aria-label="Number of characters" value="${S.lengthText}" autocomplete="off">
             ${S.message ? `<p class="hint error" role="alert">${S.message}</p>` : `<p class="hint">${CODE_MIN} to ${CODE_MAX} characters</p>`}`,
           ),
         confirm: () =>
-          `<div class="layer" inert>${settings()}</div><div class="veil"><div class="alert glass" role="alertdialog" aria-modal="true"><h3>${S.pending.title}</h3>
+          `<div class="layer" inert>${S.pending.back === 'group' ? groupPage() : settings()}</div><div class="veil"><div class="alert glass" role="alertdialog" aria-modal="true"><h3>${S.pending.title}</h3>
           <p>${S.pending.text.replace(/ (was|were) /g, ' will be ')} Your partners will get an email.</p>
-          <div class="stack">${cta(S.pending.action, 'confirm', S.pending.action === 'Turn Off' ? 'red' : 'main')}${cta('Cancel', 'cancel')}</div></div></div>`,
+          <div class="stack">${cta(S.pending.action, 'confirm', ['Turn Off', 'Delete'].includes(S.pending.action) ? 'red' : 'main')}${cta('Cancel', 'cancel')}</div></div></div>`,
         shield: lockScreen,
         link: linkSheet,
         reopen: reopenSheet,
@@ -2509,23 +2780,25 @@
             <h3>Share Your Entire Screen?</h3><p>Virtue can see everything on your screen until you stop.</p></div>
             <div class="stack">${cta('Share Screen', 'record', 'main')}</div>`,
           ),
-        code: () =>
-          sheet(
+        code: () => {
+          const g = group(S.codeGroup);
+          return sheet(
             virtueHome(),
             `${sheetHead('Use a Code', 'unlock')}<p class="hint">Type this code. Pasting doesn't work.</p>
             <div class="code">${S.code}</div>
-            <textarea id="typed" aria-label="Code" placeholder="Code" rows="${Math.ceil(S.codeLength / 26)}" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
-            <p class="hint">Your apps open without monitoring. Your partners will see this. You have ${count(S.limit - S.used, 'code')} left today.</p>
-            <button id="submit" class="cta main" data-do="submit" disabled>Open for ${count(S.minutes, 'Minute')}</button>`,
+            <textarea id="typed" aria-label="Code" placeholder="Code" rows="${Math.ceil(g.codeLength / 26)}" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+            <p class="hint">${g.name} opens${S.rec === 'recording' ? '' : ' without monitoring'}. Your partners will see this. You have ${count(g.limit - g.used, 'code')} left today.</p>
+            <button id="submit" class="cta main" data-do="submit" disabled>Open for ${count(g.minutes, 'Minute')}</button>`,
             'tall',
-          ),
+          );
+        },
         app: fakeApp,
       };
 
       function today() {
         const segs = [...S.segs];
         if (S.now > S.since) segs.push([S.since, S.now, S.mode]);
-        return segs.filter(([, , kind]) => kind !== 'locked');
+        return segs.filter(([, , kind]) => !['locked', 'unset'].includes(kind));
       }
 
       function hint() {
@@ -2543,7 +2816,7 @@
           return 'iOS can show the icon here, but it does not tell Virtue which app it is.';
         if (S.screen === 'apps')
           return "This sheet stands for Apple's own app picker. iOS decides how it really looks.";
-        if (S.screen === 'app' && isUnlockable(S.app) && ['code-gap', 'crashed'].includes(S.mode))
+        if (S.screen === 'app' && S.on && groupsOf(S.app).length && S.rec !== 'recording')
           return 'This protected app is open, and Virtue is not monitoring it.';
         if (S.screen === 'code') return 'Type the code on the phone, or let the dummy fill it in.';
         if (S.mode === 'recording')
@@ -2551,12 +2824,14 @@
         if (S.mode === 'crashed')
           return 'The lock returns without Virtue. Let 15 minutes pass to see it.';
         if (S.mode === 'off') return 'Turn protection on in Virtue to lock the apps again.';
-        if (S.level === 'strict')
-          return 'Open a locked app and start a recording. Then try the other levels in Virtue.';
-        return 'Open Virtue to unlock the apps, or let the next recording fail.';
+        if (S.mode === 'unset') return 'Choose a template in Settings, or make your own group.';
+        return 'Open Instagram, YouTube and Reddit to compare the three groups. Change them in Settings.';
       }
 
       const total = (segs) => segs.reduce((sum, [from, to]) => sum + to - from, 0);
+
+      const groupTable = () =>
+        `<ul class="groups">${S.groups.map((g) => `<li><b>${g.name}</b><span>${ACCESS[g.access][0]} · ${chosen(g)}</span></li>`).join('')}</ul>`;
 
       // The new section of the report (AP-10)
       function gapSection(days) {
@@ -2587,7 +2862,7 @@
         const key = ORDER.map((kind) => `<li>${mark(kind)}${KIND[kind]}</li>`).join('');
         return `<section class="isnew" id="gaps">
           <div class="titlerow"><h3 class="rowtitle">App protection</h3>${info('gaps', 'About app protection')}</div>
-          ${S.info.has('gaps') ? `<div class="explain"><p>Can be unlocked: ${chosen(S.unlockable).toLowerCase()}. Always locked: ${chosen(S.always).toLowerCase()}. A gap means apps could be opened without monitoring. It does not mean that something happened. Other apps are monitored only while a recording runs.</p><ul class="key">${key}</ul></div>` : ''}
+          ${S.info.has('gaps') ? `<div class="explain">${groupTable()}<p>A gap means apps that need a recording could be opened without one. It does not mean that something happened. Opening a code-only group is not a gap. It is in the logs. Other apps are monitored only while a recording runs.</p><ul class="key">${key}</ul></div>` : ''}
           <p class="lede">${summary.filter(Boolean).join(' · ')}</p>
           ${week ? `<div class="week">${tiles.join('')}</div>` : ''}
           ${week && !S.dayOpen ? '' : `<div class="gapcard">${week ? `<b style="display: block">${DATES[S.day]}</b>` : ''}${detail}</div>`}
@@ -2705,8 +2980,12 @@
         const me = S.role === 'me';
         const view = !me
           ? S.view
-          : S.screen === 'shield' && isAlways(S.app)
-            ? 'always'
+          : ['shield', 'app'].includes(S.screen)
+            ? isAlways(S.app)
+              ? 'always'
+              : isCodeOnly(S.app)
+                ? 'codeApp'
+                : 'shield'
             : PARENT[S.screen] || S.screen;
         const entries = S.log.length + S.mails.length;
         if (!me) S.seen = entries;
@@ -2722,8 +3001,9 @@
             !me,
           );
         const unavailable = {
-          code: !codeReady(),
-          shield: !APPS.some(isUnlockable),
+          code: !codeGroups().length,
+          shield: !APPS.some(isRecordable),
+          codeApp: !APPS.some(isCodeOnly),
           always: !APPS.some(isAlways),
         };
         $('views').innerHTML = Object.entries(VIEWS[S.role])
@@ -2836,9 +3116,7 @@
         event.target.value = '';
         if (!name) return;
         reset();
-        S.screen = 'unlock';
-        SITUATIONS[name]();
-        if (S.screen === 'settings') S.screen = 'unlock';
+        S.screen = SITUATIONS[name]() || 'unlock';
         render();
       });
       $('newOn').addEventListener('change', (event) =>
@@ -2855,7 +3133,7 @@
         if (!VIEWS[role]) return;
         S.role = role;
         if (role === 'partner') S.device = device === 'computer' ? 'computer' : 'phone';
-        if (VIEWS[role][view] && !(view === 'code' && !codeAllowed())) DO.view(view);
+        if (VIEWS[role][view] && !(view === 'code' && !codeGroups().length)) DO.view(view);
       }
       window.addEventListener('hashchange', () => (openLink(), render()));
       openLink();
