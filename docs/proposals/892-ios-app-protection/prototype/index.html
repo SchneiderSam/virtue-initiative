@@ -3030,7 +3030,13 @@
           : '';
         for (const el of document.querySelectorAll('[data-view]'))
           el.hidden = el.dataset.view !== S.view;
-        history.replaceState(null, '', `#${S.role}/${view}${me || onPhone ? '' : '/computer'}`);
+        // The full address, because preview sites set a <base> on another origin.
+        const address = location.href.split('#')[0];
+        history.replaceState(
+          null,
+          '',
+          `${address}#${S.role}/${view}${me || onPhone ? '' : '/computer'}`,
+        );
         $('rules').innerHTML = (me ? SCREEN_RULES[S.screen] : PARTNER_RULES[S.view])
           .map((id) => `<li><span class="id">${id}</span>${RULES[id]}</li>`)
           .join('');
